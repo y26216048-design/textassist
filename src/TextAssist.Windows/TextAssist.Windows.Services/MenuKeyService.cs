@@ -9,7 +9,6 @@ namespace TextAssist.Windows.Services;
 // Consume both events for VK_APPS only. All other keys pass through.
 internal sealed class MenuKeyService : IDisposable
 {
-    private const int AppsKey = 0x5D;
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
     private readonly KeyboardProc _callback;
     private nint _hook;
@@ -28,7 +27,7 @@ internal sealed class MenuKeyService : IDisposable
 
     private nint OnKeyboard(int code, nint message, nint data)
     {
-        if (code < 0 || Marshal.ReadInt32(data) != AppsKey)
+        if (code < 0 || Marshal.ReadInt32(data) != NativeMethods.AppsKey)
             return CallNextHookEx(_hook, code, message, data);
         if (message == 0x101 || message == 0x105)
         {

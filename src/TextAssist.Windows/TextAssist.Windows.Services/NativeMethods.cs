@@ -10,6 +10,8 @@ namespace TextAssist.Windows.Services;
 
 internal static class NativeMethods
 {
+	internal const int AppsKey = 0x5D;
+
 	internal struct INPUT
 	{
 		internal uint Type;
@@ -124,7 +126,8 @@ internal static class NativeMethods
 
 	internal static bool AnyInputKeyDown()
 	{
-		return Enumerable.Range(1, 255).Any((int key) => (GetAsyncKeyState(key) & 0x8000) != 0);
+		// The Menu-key hook consumes this key, so Windows can retain an old pressed state.
+		return Enumerable.Range(1, 255).Any(key => key != AppsKey && (GetAsyncKeyState(key) & 0x8000) != 0);
 	}
 
 	internal static void InsertUnicode(string text)

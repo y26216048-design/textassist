@@ -282,10 +282,12 @@ public sealed class ActiveTextService(ClipboardService clipboard, Func<Assistant
 			bool applied = false;
 			try
 			{
+				if (!WaitForSelection(textPattern, tail, snapshot.Caret))
+					return false;
 				SafeFocus(snapshot.Window, snapshot.ProcessId, snapshot.RuntimeId);
-				var current = textPattern.GetSelection();
-				if (current.Length != 1 || !SameRange(current[0], tail) ||
-					current[0].GetText(513) != before || snapshot.Range.GetText(513) != snapshot.Text ||
+				var confirmed = textPattern.GetSelection();
+				if (confirmed.Length != 1 || !SameRange(confirmed[0], tail) ||
+					confirmed[0].GetText(513) != before || snapshot.Range.GetText(513) != snapshot.Text ||
 					!stillEnabled() || NativeMethods.AnyInputKeyDown())
 					return false;
 				NativeMethods.InsertUnicode(after);
@@ -402,6 +404,9 @@ public sealed class ActiveTextService(ClipboardService clipboard, Func<Assistant
 					throw DictationMoved();
 				edited.Select();
 				selectedTail = true;
+				var pattern = (TextPattern)focus.GetCurrentPattern(TextPattern.Pattern);
+				if (!WaitForSelection(pattern, edited, caret))
+					throw DictationMoved();
 				range = ReadWritableRange(SafeFocus(target.Window, target.ProcessId, target.RuntimeId));
 				if (!SameRange(range, edited) || !ContainsExactly(range, previous[common..]))
 					throw DictationMoved();
@@ -498,6 +503,20 @@ public sealed class ActiveTextService(ClipboardService clipboard, Func<Assistant
 	private static bool SameCaret(TextPatternRange actual, TextPatternRange expected) =>
 		actual.CompareEndpoints(TextPatternRangeEndpoint.Start, actual, TextPatternRangeEndpoint.End) == 0 &&
 		SameRange(actual, expected);
+
+	private static bool WaitForSelection(TextPattern pattern, TextPatternRange target, TextPatternRange caret)
+	{
+		// Chromium-based editors can acknowledge Select before updating the caret and selection.
+		for (int attempt = 0; attempt <= 8; attempt++)
+		{
+			var ranges = pattern.GetSelection();
+			if (ranges.Length != 1) return false;
+			if (SameRange(ranges[0], target)) return true;
+			if (!SameCaret(ranges[0], caret) || attempt == 8) return false;
+			Thread.Sleep(20);
+		}
+		return false;
+	}
 
 	private static bool SameRange(TextPatternRange actual, TextPatternRange expected) =>
 		actual.CompareEndpoints(TextPatternRangeEndpoint.Start, expected, TextPatternRangeEndpoint.Start) == 0 &&

@@ -63,6 +63,7 @@ public sealed class LocalCorrectionService : ITextCorrectionService
 		input = Regex.Replace(input, pattern, "$1", RegexOptions.IgnoreCase);
 		if (textLanguage == TextLanguage.Russian || (request.Language == TextLanguage.Auto && Regex.IsMatch(input, "[а-яёА-ЯЁ]")))
 		{
+			input = RussianOrthography.CorrectContextualTypos(input);
 			input = RussianOrthography.Apply(input);
 			input = Regex.Replace(input, "\\b(он|она|оно) хочут\\b", "$1 хочет", RegexOptions.IgnoreCase);
 			input = Regex.Replace(input, "\\bмы хочет\\b", "мы хотим", RegexOptions.IgnoreCase);
@@ -89,10 +90,12 @@ public sealed class LocalCorrectionService : ITextCorrectionService
 				input = Regex.Replace(input, "\\bпривет +как дела\\b", "Привет, как дела", RegexOptions.IgnoreCase);
 				input = Regex.Replace(input, "\\bкак дела +(?=я\\b)", "как дела? ", RegexOptions.IgnoreCase);
 				input = Regex.Replace(input, "\\bкак дела +(?=(?:чем|где|не знаю)\\b)", "как дела? ", RegexOptions.IgnoreCase);
+				input = Regex.Replace(input, @"\b(привет)[ \t]+(чем(?:[ \t]+ты)?[ \t]+занимаешься)\b", "$1, $2", RegexOptions.IgnoreCase);
 				input = Regex.Replace(input, "\\bчем (ты )?занимаешься +(?=(?:где|как|не знаю)\\b)", "чем $1занимаешься? ", RegexOptions.IgnoreCase);
 				input = Regex.Replace(input, "\\bгде ты +(?=не знаю\\b)", "где ты? ", RegexOptions.IgnoreCase);
 				if (!request.IncompleteWord)
 					input = Regex.Replace(input, "\\bчем( ты)? занимаешься(?=[ \\t]*$)", "чем$1 занимаешься?", RegexOptions.IgnoreCase);
+				input = Regex.Replace(input, @"\bпривет, чем(?:[ \t]+ты)?[ \t]+занимаешься(?=[ \t]*$)", "$0?", RegexOptions.IgnoreCase);
 				input = Regex.Replace(input, "\\bкак дела[ \\t]*$", "как дела?", RegexOptions.IgnoreCase);
 			}
 			input = Regex.Replace(input, "(^|[.!?][ \\t]+)([\\p{L}])", (Match m) => (request.SentenceStart || m.Groups[1].Value.Length != 0) ? (m.Groups[1].Value + m.Groups[2].Value.ToUpperInvariant()) : m.Value);

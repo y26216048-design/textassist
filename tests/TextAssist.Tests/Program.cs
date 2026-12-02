@@ -162,6 +162,16 @@ await Test("Russian greeting from the reported example", async () =>
     var request = new CorrectionRequest("Привет как дела чем зонимаешся", CorrectionMode.Punctuation, TextLanguage.Russian, true);
     Equal("Привет, как дела? Чем занимаешься?", (await spelling.CorrectAsync(request, default)).Text);
 });
+await Test("Russian greeting from the chat screenshot", async () =>
+{
+    var request = new CorrectionRequest("привет чем занимашь", CorrectionMode.Punctuation, TextLanguage.Auto, Conservative: true, IncompleteWord: true);
+    Equal("Привет, чем занимаешься?", (await spelling.CorrectAsync(request, default)).Text);
+    Equal("Привет, чем занимаешься?", (await rules.CorrectAsync(request, default)).Text);
+    const string text = "Чем занимашь место?";
+    Equal(text, RussianOrthography.CorrectContextualTypos(text));
+    const string code = "`чем занимашь`";
+    Equal(code, RussianOrthography.CorrectContextualTypos(code));
+});
 await Test("dictation spacing and punctuation at the caret", () =>
 {
     Equal("Привет.", ActiveTextService.FormatDictation("привет", "", ""));

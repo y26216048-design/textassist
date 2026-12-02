@@ -138,6 +138,12 @@ public sealed class WindowsLocalCorrectionService : ITextCorrectionService, IDis
 	public async Task<CorrectionResult> CorrectAsync(CorrectionRequest request, CancellationToken cancellationToken)
 	{
 		InputPolicy.Validate(request.Text);
+		if (request.Language != TextLanguage.English)
+		{
+			string text = RussianOrthography.CorrectContextualTypos(request.Text);
+			if (text != request.Text && text.Length <= InputPolicy.MaxCharacters)
+				request = request with { Text = text };
+		}
 		await _gate.WaitAsync(cancellationToken);
 		try
 		{

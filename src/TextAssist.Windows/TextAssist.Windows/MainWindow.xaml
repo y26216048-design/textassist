@@ -143,7 +143,7 @@
       </TabItem>
     </TabControl>
     <DockPanel Grid.Row="2" Margin="0,16,0,0">
-      <TextBlock Text="TextAssist 0.6.5 · Работает в фоне" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" />
+      <TextBlock Text="TextAssist 0.6.6 · Работает в фоне" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" />
       <Button Content="Свернуть в трей" DockPanel.Dock="Right" HorizontalAlignment="Right" Margin="0" Click="ToTray" />
     </DockPanel>
   </Grid>

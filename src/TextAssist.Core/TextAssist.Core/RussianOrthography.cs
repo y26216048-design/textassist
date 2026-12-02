@@ -4,6 +4,16 @@ namespace TextAssist.Core;
 
 public static class RussianOrthography
 {
+	public static string CorrectContextualTypos(string text)
+	{
+		if (!text.Contains("занимашь", System.StringComparison.OrdinalIgnoreCase)) return text;
+		var (masked, tokens) = ProtectedText.Mask(text);
+		masked = Regex.Replace(masked, @"\b(чем(?:[ \t]+ты)?[ \t]+)(занимашь)(?=[ \t]*(?:[.!?…]|$))",
+			match => match.Groups[1].Value + (char.IsUpper(match.Groups[2].Value[0]) ? "Занимаешься" : "занимаешься"),
+			RegexOptions.IgnoreCase);
+		return ProtectedText.Restore(masked, tokens);
+	}
+
 	public static string Apply(string text)
 	{
 		text = Regex.Replace(text, "\\bпо[ \\t]+(русски|английски|немецки|французски|испански|итальянски|китайски|японски|турецки|человечески|дружески)\\b", (Match m) => m.Value.Substring(0, 2) + "-" + m.Groups[1].Value, RegexOptions.IgnoreCase);
