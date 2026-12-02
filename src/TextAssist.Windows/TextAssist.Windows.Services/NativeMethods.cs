@@ -126,9 +126,15 @@ internal static class NativeMethods
 
 	internal static bool AnyInputKeyDown()
 	{
-		// The Menu-key hook consumes this key, so Windows can retain an old pressed state.
-		return Enumerable.Range(1, 255).Any(key => key != AppsKey && (GetAsyncKeyState(key) & 0x8000) != 0);
+		// Ignore shortcut-only keys, whose state can remain pressed when another hook consumes them.
+		return Enumerable.Range(1, 255).Any(key => IsEditingKey(key) && (GetAsyncKeyState(key) & 0x8000) != 0);
 	}
+
+	private static bool IsEditingKey(int key) => key is
+		>= 0x01 and <= 0x06 or 0x08 or 0x09 or 0x0C or 0x0D or >= 0x10 and <= 0x12 or 0x1B or
+		>= 0x20 and <= 0x28 or 0x2D or 0x2E or >= 0x30 and <= 0x39 or >= 0x41 and <= 0x5C or
+		>= 0x60 and <= 0x6F or >= 0xA0 and <= 0xA5 or >= 0xBA and <= 0xC0 or
+		>= 0xDB and <= 0xE2 or 0xE5 or 0xE7;
 
 	internal static void InsertUnicode(string text)
 	{

@@ -172,6 +172,12 @@ await Test("Russian greeting from the chat screenshot", async () =>
     const string code = "`чем занимашь`";
     Equal(code, RussianOrthography.CorrectContextualTypos(code));
 });
+await Test("Russian question from the chat without a terminating keystroke", async () =>
+{
+    var request = new CorrectionRequest("чем зонимаешся", CorrectionMode.Punctuation, TextLanguage.Auto, Conservative: true, IncompleteWord: true);
+    Equal("Чем занимаешься?", (await spelling.CorrectAsync(request, default)).Text);
+    Equal("Чем занимаешься по вечерам", (await spelling.CorrectAsync(request with { Text = request.Text + " по вечерам" }, default)).Text);
+});
 await Test("dictation spacing and punctuation at the caret", () =>
 {
     Equal("Привет.", ActiveTextService.FormatDictation("привет", "", ""));

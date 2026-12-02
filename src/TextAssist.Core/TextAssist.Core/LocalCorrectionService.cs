@@ -15,6 +15,7 @@ public sealed class LocalCorrectionService : ITextCorrectionService
 		["приветт"] = "привет",
 		["пожалуста"] = "пожалуйста",
 		["спосибо"] = "спасибо",
+		["сказат"] = "сказать",
 		["извените"] = "извините",
 		["извеняюсь"] = "извиняюсь",
 		["севодня"] = "сегодня",
@@ -95,7 +96,8 @@ public sealed class LocalCorrectionService : ITextCorrectionService
 				input = Regex.Replace(input, "\\bгде ты +(?=не знаю\\b)", "где ты? ", RegexOptions.IgnoreCase);
 				if (!request.IncompleteWord)
 					input = Regex.Replace(input, "\\bчем( ты)? занимаешься(?=[ \\t]*$)", "чем$1 занимаешься?", RegexOptions.IgnoreCase);
-				input = Regex.Replace(input, @"\bпривет, чем(?:[ \t]+ты)?[ \t]+занимаешься(?=[ \t]*$)", "$0?", RegexOptions.IgnoreCase);
+				else if (request.SentenceStart)
+					input = Regex.Replace(input, @"^[ \t]*(?:привет,[ \t]+)?чем(?:[ \t]+ты)?[ \t]+занимаешься(?=[ \t]*$)", "$0?", RegexOptions.IgnoreCase);
 				input = Regex.Replace(input, "\\bкак дела[ \\t]*$", "как дела?", RegexOptions.IgnoreCase);
 			}
 			input = Regex.Replace(input, "(^|[.!?][ \\t]+)([\\p{L}])", (Match m) => (request.SentenceStart || m.Groups[1].Value.Length != 0) ? (m.Groups[1].Value + m.Groups[2].Value.ToUpperInvariant()) : m.Value);
