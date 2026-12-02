@@ -44,11 +44,15 @@ public partial class App : System.Windows.Application
 	private ActiveTextService.DictationTarget? _dictationTarget;
 	private DictationIndicator? _dictationIndicator;
 	private int _dictationInsertions;
+	private string _sentDictation = "";
+	private string? _queuedDictation;
+	private Task _dictationWrite = Task.CompletedTask;
 	private readonly CancellationTokenSource _voiceStop = new();
-	private DispatcherTimer? _dictationLimit;
-	private DispatcherTimer? _dictationPause;
+	private DispatcherTimer? _dictationFocus;
 	private bool AutomaticPaused => _paused || _openingVoice || _dictation?.IsRecording == true;
 	private bool _openingVoice;
+	private CancellationTokenSource? _voiceStartup;
+	private readonly LocalCorrectionService _dictationRules = new();
 	private string _voiceError = "";
 
 	private readonly HttpClient _http = new HttpClient(new HttpClientHandler
@@ -180,26 +184,25 @@ public partial class App : System.Windows.Application
 		_activeText = new ActiveTextService(new ClipboardService(), () => _store.Settings);
 		_grammar = new EmbeddedGrammarService();
 		_dictation = new DictationService(Path.Combine(AppContext.BaseDirectory, "engine", "voice", "vosk-model-small-ru-0.22"));
-		_dictation.TextChanged += (_, partial) => Dispatcher.BeginInvoke(() =>
+		_dictation.TextChanged += (confirmed, partial) => Dispatcher.BeginInvoke(() =>
+			QueueDictationText(confirmed.Length == 0 ? partial : (partial.Length == 0 ? confirmed : confirmed + " " + partial)));
+		_dictation.RecognitionEnded += () => Dispatcher.BeginInvoke(async () =>
 		{
-			if (_dictation.IsRecording && partial.Length != 0) _dictationPause?.Stop();
-		});
-		_dictationPause = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
-		_dictationPause.Tick += async (_, _) =>
-		{
-			_dictationPause.Stop();
 			if (_dictation.IsRecording) await HandleVoiceAsync();
-		};
-		_dictation.PhraseCompleted += () => Dispatcher.BeginInvoke(() =>
-		{
-			if (!_dictation.IsRecording) return;
-			_dictationPause.Stop();
-			_dictationPause.Start();
 		});
+		_dictationFocus = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+		_dictationFocus.Tick += async (_, _) =>
+		{
+			if (!_dictation.IsRecording || _openingVoice || _dictationTarget == null ||
+			    _dictationTarget.Window == NativeMethods.GetForegroundWindow())
+				return;
+			_voiceError = "Поле ввода изменилось.";
+			await HandleVoiceAsync();
+		};
 		_voiceHotkey = new MenuKeyService();
 		_voiceFallback = new GlobalHotkeyService();
-		_voiceHotkey.Pressed += async () => await HandleVoiceAsync();
-		_voiceFallback.Pressed += async (_, _) => await HandleVoiceAsync();
+		_voiceHotkey.Pressed += async () => await ToggleVoiceAsync();
+		_voiceFallback.Pressed += async (_, _) => await ToggleVoiceAsync();
 		ConfigureVoiceHotkeys(_store.Settings.VoiceHotkeyEnabled);
 		_realtime = new RealtimeCorrectionService(_grammar.Fast, _grammar.Background);
 		_realtime.Ready += () =>
@@ -336,29 +339,42 @@ public partial class App : System.Windows.Application
 		catch (InvalidOperationException ex) { _startupNotice += " " + ex.Message; }
 	}
 
+	private async Task ToggleVoiceAsync()
+	{
+		if (_voiceStartup is { } startup)
+		{
+			_dictationIndicator?.Hide();
+			startup.Cancel();
+			return;
+		}
+		await HandleVoiceAsync();
+	}
+
 	private async Task HandleVoiceAsync()
 	{
 		if (_openingVoice || _voiceStop.IsCancellationRequested) return;
 		_openingVoice = true;
-		_voiceError = "";
 		try
 		{
 			if (_dictation.IsRecording)
 			{
 				_dictationIndicator?.Hide();
-				_dictationLimit?.Stop();
-				_dictationPause?.Stop();
+				_dictationFocus?.Stop();
+				_queuedDictation = null;
 				string text = await _dictation.StopAsync();
-				if (string.IsNullOrWhiteSpace(text))
+				await _dictationWrite;
+				if (_voiceError.Length != 0)
+					return;
+				if (string.IsNullOrWhiteSpace(text) && _sentDictation.Length == 0)
 				{
 					ShowDictation("Речь не распознана", 4);
 					return;
 				}
+				if (string.IsNullOrWhiteSpace(text))
+					return;
 				var target = _dictationTarget ?? throw new InvalidOperationException("Место ввода потеряно.");
-				string left = target.Before.TrimEnd(' ', '\t');
-				var request = new CorrectionRequest(text, CorrectionMode.Punctuation, TextLanguage.Russian,
-					Conservative: true, SentenceStart: left.Length == 0 || ".!?…\r\n".Contains(left[^1]));
-				text = (await new LocalCorrectionService().CorrectAsync(request, _voiceStop.Token)).Text;
+				var request = DictationCorrectionRequest(target, text, finished: true);
+				text = (await _dictationRules.CorrectAsync(request, _voiceStop.Token)).Text;
 				using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_voiceStop.Token);
 				timeout.CancelAfter(TimeSpan.FromMilliseconds(550));
 				try
@@ -366,28 +382,36 @@ public partial class App : System.Windows.Application
 					text = (await _grammar.Local.CorrectAsync(request with { Text = text }, timeout.Token).WaitAsync(timeout.Token)).Text;
 				}
 				catch (OperationCanceledException) when (!_voiceStop.IsCancellationRequested) { }
-				await _activeText.InsertDictationAsync(target, text, _voiceStop.Token);
-				Interlocked.Increment(ref _dictationInsertions);
+				await WriteDictationTextAsync(target, text, finished: true);
 				return;
 			}
 
-			nint editor = NativeMethods.GetForegroundWindow();
-			ShowDictation("Подключаю микрофон…", editor: editor);
-			try { _dictationTarget = await _activeText.CaptureInsertionAsync(editor); }
-			catch (TextAccessBusyException)
+			_voiceError = "";
+			_sentDictation = "";
+			using var startup = CancellationTokenSource.CreateLinkedTokenSource(_voiceStop.Token);
+			_voiceStartup = startup;
+			try
 			{
-				await Task.Delay(100, _voiceStop.Token);
-				_dictationTarget = await _activeText.CaptureInsertionAsync(editor);
+				nint editor = NativeMethods.GetForegroundWindow();
+				ShowDictation("Подключаю микрофон…", editor: editor);
+				try { _dictationTarget = await _activeText.CaptureInsertionAsync(editor); }
+				catch (TextAccessBusyException)
+				{
+					await Task.Delay(100, startup.Token);
+					_dictationTarget = await _activeText.CaptureInsertionAsync(editor);
+				}
+				await _dictation.StartAsync(startup.Token);
+				if (startup.IsCancellationRequested)
+				{
+					await _dictation.StopAsync();
+					return;
+				}
+				ShowDictation("Слушаю");
+				if (_tray != null) _tray.Text = "TextAssist · идёт запись";
+				_dictationFocus?.Start();
 			}
-			await _dictation.StartAsync(_voiceStop.Token);
-			ShowDictation("Слушаю");
-			if (_tray != null) _tray.Text = "TextAssist · идёт запись";
-			if (_dictationLimit == null)
-			{
-				_dictationLimit = new DispatcherTimer { Interval = TimeSpan.FromSeconds(90) };
-				_dictationLimit.Tick += async (_, _) => await HandleVoiceAsync();
-			}
-			_dictationLimit.Start();
+			catch (OperationCanceledException) when (startup.IsCancellationRequested) { }
+			finally { _voiceStartup = null; }
 		}
 		catch (OperationCanceledException) when (_voiceStop.IsCancellationRequested) { }
 		catch (Exception error)
@@ -404,12 +428,64 @@ public partial class App : System.Windows.Application
 			if (!_dictation.IsRecording)
 			{
 				_dictationTarget = null;
-				_dictationLimit?.Stop();
+				_dictationFocus?.Stop();
 				if (_tray != null && !_voiceStop.IsCancellationRequested)
 					_tray.Text = _voiceError.Length != 0 ? "TextAssist · " + _voiceError[..Math.Min(45, _voiceError.Length)] :
 						_paused ? "TextAssist · приостановлен" : "TextAssist · автоисправление";
 			}
 		}
+	}
+
+	private void QueueDictationText(string text)
+	{
+		if (!_dictation.IsRecording || _voiceStartup?.IsCancellationRequested == true ||
+		    _voiceStop.IsCancellationRequested || _voiceError.Length != 0 ||
+		    _dictationTarget == null || string.IsNullOrWhiteSpace(text))
+			return;
+		_queuedDictation = text;
+		if (_dictationWrite.IsCompleted)
+			_dictationWrite = ApplyDictationUpdatesAsync(_dictationTarget);
+	}
+
+	private async Task ApplyDictationUpdatesAsync(ActiveTextService.DictationTarget target)
+	{
+		while (_dictation.IsRecording && _queuedDictation is { } text)
+		{
+			_queuedDictation = null;
+			try
+			{
+				text = (await _dictationRules.CorrectAsync(DictationCorrectionRequest(target, text, finished: false), _voiceStop.Token)).Text;
+				await WriteDictationTextAsync(target, text, finished: false);
+			}
+			catch (OperationCanceledException) when (_voiceStop.IsCancellationRequested) { return; }
+			catch (Exception error)
+			{
+				_voiceError = error is InvalidOperationException ? error.Message : "Голосовой ввод прерван.";
+				_queuedDictation = null;
+				_ = Dispatcher.BeginInvoke(async () =>
+				{
+					if (_dictation.IsRecording) await HandleVoiceAsync();
+					if (!_voiceStop.IsCancellationRequested && _voiceError.Length != 0)
+						ShowDictation(_voiceError, 5);
+				});
+				return;
+			}
+		}
+	}
+
+	private static CorrectionRequest DictationCorrectionRequest(ActiveTextService.DictationTarget target, string text, bool finished)
+	{
+		string left = target.Before.TrimEnd(' ', '\t');
+		return new CorrectionRequest(text, CorrectionMode.Punctuation, TextLanguage.Russian,
+			Conservative: true, IncompleteWord: !finished, SentenceStart: left.Length == 0 || ".!?…\r\n".Contains(left[^1]));
+	}
+
+	private async Task WriteDictationTextAsync(ActiveTextService.DictationTarget target, string text, bool finished)
+	{
+		string previous = _sentDictation;
+		_sentDictation = await _activeText.UpdateDictationAsync(target, previous, text, finished, _voiceStop.Token);
+		if (_sentDictation != previous)
+			Interlocked.Increment(ref _dictationInsertions);
 	}
 
 	private void ShowDictation(string title, int hideAfterSeconds = 0, nint editor = 0)
@@ -776,8 +852,7 @@ public partial class App : System.Windows.Application
 		_voiceHotkey?.Dispose();
 		_voiceFallback?.Dispose();
 		_voiceStop.Cancel();
-		_dictationLimit?.Stop();
-		_dictationPause?.Stop();
+		_dictationFocus?.Stop();
 		_dictationIndicator?.Close();
 		_dictation?.Dispose();
 		_exitWait?.Unregister(null);

@@ -75,7 +75,7 @@ internal sealed class DictationIndicator : Window
         if (GetWindowRect(handle, out var rect))
         {
             int left = bounds.Left + (bounds.Width - (rect.Right - rect.Left)) / 2;
-            int top = bounds.Top + (bounds.Height - (rect.Bottom - rect.Top)) / 2;
+            int top = bounds.Top + (bounds.Height - (rect.Bottom - rect.Top)) / 2 + bounds.Height / 10;
             SetWindowPos(handle, 0, left, top, 0, 0, NoSize | NoZOrder | NoActivate);
         }
         if (hideAfterSeconds <= 0) return;

@@ -152,6 +152,20 @@ internal static class NativeMethods
 		};
 	}
 
+	internal static void DeleteSelection()
+	{
+		const ushort DeleteKey = 0x2E;
+		INPUT[] inputs =
+		[
+			new() { Type = 1u, Data = new InputUnion { Keyboard = new KEYBDINPUT { Vk = DeleteKey } } },
+			new() { Type = 1u, Data = new InputUnion { Keyboard = new KEYBDINPUT { Vk = DeleteKey, Flags = 2u } } }
+		];
+		int size = Marshal.SizeOf<INPUT>();
+		uint sent = SendInput((uint)inputs.Length, inputs, size);
+		if (sent == 1) SendInput(1, [inputs[1]], size);
+		if (sent != inputs.Length) throw new InvalidOperationException("Windows не завершила правку текста.");
+	}
+
 	internal static async Task WaitForModifiersAsync()
 	{
 		for (int i = 0; i < 80; i++)

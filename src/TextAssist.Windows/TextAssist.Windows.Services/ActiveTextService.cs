@@ -306,7 +306,7 @@ public sealed class ActiveTextService(ClipboardService clipboard, Func<Assistant
 	}
 
 	public sealed record DictationTarget(nint Window, int ProcessId, int[] RuntimeId, TextPatternRange Range,
-		bool HasSelection, string SelectedText, string Before, string After);
+		TextPatternRange? LeftAnchor, bool HasSelection, string SelectedText, string Before, string After);
 
 	public Task<DictationTarget> CaptureInsertionAsync(nint window)
 	{
@@ -322,33 +322,105 @@ public sealed class ActiveTextService(ClipboardService clipboard, Func<Assistant
 			if (hasSelection && (selectedText.Length == 0 || selectedText.Length > InputPolicy.MaxCharacters))
 				throw new InvalidOperationException("Выделите обычный текст длиной до 8000 символов.");
 			var (before, after) = ReadRangeContext(range);
-			return new DictationTarget(window, processId, focus.GetRuntimeId(), range.Clone(), hasSelection, selectedText, before, after);
+			var anchor = range.Clone();
+			anchor.MoveEndpointByRange(TextPatternRangeEndpoint.End, range, TextPatternRangeEndpoint.Start);
+			bool hasAnchor = anchor.MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Character, -1) == -1;
+			// Keep the anchor one character before the edit so insertions cannot move it.
+			anchor.MoveEndpointByRange(TextPatternRangeEndpoint.End, anchor, TextPatternRangeEndpoint.Start);
+			return new DictationTarget(window, processId, focus.GetRuntimeId(), range.Clone(),
+				hasAnchor ? anchor : null, hasSelection, selectedText, before, after);
 		});
 	}
 
-	public async Task InsertDictationAsync(DictationTarget target, string text, CancellationToken ct)
+	public async Task<string> UpdateDictationAsync(DictationTarget target, string previous, string text, bool finished, CancellationToken ct)
 	{
 		InputPolicy.Validate(text);
+		string next = FormatDictation(text, target.Before, target.After,
+			target.HasSelection ? target.SelectedText : null, finished);
+		if (previous == next)
+			return previous;
+
 		await NativeMethods.WaitForModifiersAsync();
-		await UiaAsync(() =>
+		return await UiaAsync(() =>
 		{
 			ct.ThrowIfCancellationRequested();
 			var focus = SafeFocus(target.Window, target.ProcessId, target.RuntimeId);
 			var range = ReadWritableRange(focus);
-			if (!SameRange(range, target.Range) || ReadRangeContext(range) != (target.Before, target.After) ||
-				range.GetText(InputPolicy.MaxCharacters + 1) != target.SelectedText)
-				throw new InvalidOperationException("Позиция ввода изменилась во время диктовки.");
-			string insertion = FormatDictation(text, target.Before, target.After,
-				target.HasSelection ? target.SelectedText : null);
+			var caret = range.Clone();
+			var edited = range.Clone();
+			if (previous.Length == 0)
+			{
+				if (!SameRange(range, target.Range) || !ContainsExactly(range, target.SelectedText))
+					throw DictationMoved();
+			}
+			else
+			{
+				if (!SameCaret(range, range) ||
+					edited.MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Character, -previous.Length) != -previous.Length ||
+					!ContainsExactly(edited, previous) || !StartsAtDictationAnchor(focus, edited, target.LeftAnchor))
+					throw DictationMoved();
+			}
+			if (ReadRangeContext(edited) != (target.Before, target.After))
+				throw DictationMoved();
+
+			int common = 0;
+			while (common < previous.Length && common < next.Length && previous[common] == next[common])
+				common++;
+			if (common > 0 && char.IsHighSurrogate(previous[common - 1]))
+				common--;
+
+			if (previous.Length > common)
+			{
+				if (edited.MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Character, common) != common ||
+					!ContainsExactly(edited, previous[common..]))
+					throw DictationMoved();
+				if (NativeMethods.GetForegroundWindow() != target.Window)
+					throw DictationMoved();
+				edited.Select();
+				try
+				{
+					range = ReadWritableRange(SafeFocus(target.Window, target.ProcessId, target.RuntimeId));
+					if (!SameRange(range, edited) || !ContainsExactly(range, previous[common..]))
+						throw DictationMoved();
+				}
+				catch
+				{
+					if (NativeMethods.GetForegroundWindow() == target.Window)
+					{
+						var current = ReadWritableRange(SafeFocus(target.Window, target.ProcessId, target.RuntimeId));
+						if (SameRange(current, edited)) caret.Select();
+					}
+					throw;
+				}
+			}
 			ct.ThrowIfCancellationRequested();
 			if (NativeMethods.GetForegroundWindow() != target.Window)
-				throw new InvalidOperationException("Поле ввода изменилось. Голосовой текст не вставлен.");
-			NativeMethods.InsertUnicode(insertion);
-			return true;
+				throw DictationMoved();
+			if (common == next.Length)
+				NativeMethods.DeleteSelection();
+			else
+				NativeMethods.InsertUnicode(next[common..]);
+			return next;
 		});
 	}
 
-	public static string FormatDictation(string text, string before, string after, string? selectedText = null)
+	private static bool ContainsExactly(TextPatternRange range, string text) => range.GetText(text.Length + 1) == text;
+
+	private static bool StartsAtDictationAnchor(AutomationElement focus, TextPatternRange range, TextPatternRange? anchor)
+	{
+		if (anchor == null)
+		{
+			var pattern = (TextPattern)focus.GetCurrentPattern(TextPattern.Pattern);
+			return range.CompareEndpoints(TextPatternRangeEndpoint.Start, pattern.DocumentRange, TextPatternRangeEndpoint.Start) == 0;
+		}
+		var start = anchor.Clone();
+		return start.MoveEndpointByUnit(TextPatternRangeEndpoint.End, TextUnit.Character, 1) == 1 &&
+			range.CompareEndpoints(TextPatternRangeEndpoint.Start, start, TextPatternRangeEndpoint.End) == 0;
+	}
+
+	private static InvalidOperationException DictationMoved() => new("Позиция ввода изменилась во время диктовки.");
+
+	public static string FormatDictation(string text, string before, string after, string? selectedText = null, bool finished = true)
 	{
 		string left = before.TrimEnd(' ', '\t');
 		bool startsSentence = left.Length == 0 || ".!?…\r\n".Contains(left[^1]);
@@ -356,8 +428,10 @@ public sealed class ActiveTextService(ClipboardService clipboard, Func<Assistant
 		bool closesSentence = after.Length == 0 || after[0] is '\r' or '\n' ||
 			(selection.Length > 0 && ".!?…".Contains(selection[^1]));
 		text = text.Trim();
-		if (closesSentence)
+		if (finished && closesSentence)
 			text = SentenceFinisher.Complete(text, TextLanguage.Russian, startsSentence);
+		else if (startsSentence && text.Length != 0)
+			text = char.ToUpperInvariant(text[0]) + text[1..];
 		if (selectedText != null)
 		{
 			int leadingSpaces = selectedText.Length - selectedText.TrimStart(' ').Length;

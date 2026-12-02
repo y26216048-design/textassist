@@ -178,6 +178,14 @@ await Test("dictation replacement respects selection boundaries", () =>
     Equal("мир", ActiveTextService.FormatDictation("мир", "Скажи префикс", "суффикс.", "черновик"));
     return Task.CompletedTask;
 });
+await Test("streaming dictation formats partial text without an added period", () =>
+{
+    Equal("Привет", ActiveTextService.FormatDictation("привет", "", "", finished: false));
+    Equal("Привет.", ActiveTextService.FormatDictation("привет", "", ""));
+    Equal("Как дела", ActiveTextService.FormatDictation("как дела", "Начало. ", " Конец.", "Черновик.", finished: false));
+    Equal(" привет ", ActiveTextService.FormatDictation("привет", "Он сказал", "всем.", finished: false));
+    return Task.CompletedTask;
+});
 await Test("Menu key is registrable or owned by running TextAssist", async () =>
 {
     var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
