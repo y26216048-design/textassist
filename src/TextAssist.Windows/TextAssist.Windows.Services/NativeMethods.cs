@@ -127,69 +127,29 @@ internal static class NativeMethods
 		return Enumerable.Range(1, 255).Any((int key) => (GetAsyncKeyState(key) & 0x8000) != 0);
 	}
 
-	internal static void ReplaceSelectionWithUnicode(string text, int caretSteps)
+	internal static void InsertUnicode(string text)
 	{
 		if (text.Length == 0 || text.Any(char.IsControl))
+			throw new InvalidOperationException("Недопустимый текст для вставки.");
+
+		INPUT[] inputs = new INPUT[text.Length * 2];
+		for (int i = 0; i < text.Length; i++)
 		{
-			throw new InvalidOperationException("Недопустимая автоматическая замена.");
+			inputs[i * 2] = UnicodeKey(text[i], 4u);
+			inputs[i * 2 + 1] = UnicodeKey(text[i], 6u);
 		}
-		List<INPUT> list = new List<INPUT>((text.Length + caretSteps) * 2);
-		foreach (char scan in text)
+		int size = Marshal.SizeOf<INPUT>();
+		uint sent = SendInput((uint)inputs.Length, inputs, size);
+		if (sent == inputs.Length) return;
+		if ((sent & 1) != 0)
+			SendInput(1, new[] { inputs[sent] }, size);
+		throw new InvalidOperationException("Windows не завершила вставку текста.");
+
+		static INPUT UnicodeKey(char scan, uint flags) => new()
 		{
-			list.Add(new INPUT
-			{
-				Type = 1u,
-				Data = new InputUnion
-				{
-					Keyboard = new KEYBDINPUT
-					{
-						Scan = scan,
-						Flags = 4u
-					}
-				}
-			});
-			list.Add(new INPUT
-			{
-				Type = 1u,
-				Data = new InputUnion
-				{
-					Keyboard = new KEYBDINPUT
-					{
-						Scan = scan,
-						Flags = 6u
-					}
-				}
-			});
-		}
-		for (int j = 0; j < caretSteps; j++)
-		{
-			list.Add(Right(up: false));
-			list.Add(Right(up: true));
-		}
-		uint num = SendInput((uint)list.Count, list.ToArray(), Marshal.SizeOf<INPUT>());
-		if (num != list.Count)
-		{
-			if (num > text.Length * 2 && (num & 1) != 0)
-			{
-				SendInput(1u, new INPUT[1] { Right(up: true) }, Marshal.SizeOf<INPUT>());
-			}
-			throw new InvalidOperationException("Windows не завершила автоматическую замену.");
-		}
-		static INPUT Right(bool up)
-		{
-			return new INPUT
-			{
-				Type = 1u,
-				Data = new InputUnion
-				{
-					Keyboard = new KEYBDINPUT
-					{
-						Vk = 39,
-						Flags = ((!up) ? 1u : 3u)
-					}
-				}
-			};
-		}
+			Type = 1u,
+			Data = new InputUnion { Keyboard = new KEYBDINPUT { Scan = scan, Flags = flags } }
+		};
 	}
 
 	internal static async Task WaitForModifiersAsync()

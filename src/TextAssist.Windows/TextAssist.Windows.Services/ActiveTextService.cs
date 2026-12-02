@@ -248,178 +248,143 @@ public sealed class ActiveTextService(ClipboardService clipboard, Func<Assistant
 	{
 		return UiaAsync(() =>
 		{
-			AutomaticTextEdit automaticTextEdit = AutomaticTextEdit.Plan(snapshot.Text, corrected);
-			if ((object)automaticTextEdit == null || !stillEnabled() || NativeMethods.AnyInputKeyDown())
-			{
+			var edit = AutomaticTextEdit.Plan(snapshot.Text, corrected);
+			if (edit == null || !stillEnabled() || NativeMethods.AnyInputKeyDown())
 				return false;
-			}
-			if (!SafeFocus(snapshot.Window, snapshot.ProcessId, snapshot.RuntimeId).TryGetCurrentPattern(TextPattern.Pattern, out var patternObject))
-			{
+
+			var focus = SafeFocus(snapshot.Window, snapshot.ProcessId, snapshot.RuntimeId);
+			if (!focus.TryGetCurrentPattern(TextPattern.Pattern, out var pattern))
 				return false;
-			}
-			TextPattern textPattern = (TextPattern)patternObject;
-			TextPatternRange[] selection = textPattern.GetSelection();
-			if (selection.Length == 1 && selection[0].CompareEndpoints(TextPatternRangeEndpoint.Start, selection[0], TextPatternRangeEndpoint.End) == 0 && selection[0].CompareEndpoints(TextPatternRangeEndpoint.End, snapshot.Caret, TextPatternRangeEndpoint.End) == 0 && !(snapshot.Range.GetText(513) != snapshot.Text))
+			var textPattern = (TextPattern)pattern;
+			var selection = textPattern.GetSelection();
+			if (selection.Length != 1 || !SameCaret(selection[0], snapshot.Caret) ||
+				snapshot.Range.GetText(513) != snapshot.Text ||
+				snapshot.Range.GetAttributeValue(TextPattern.IsReadOnlyAttribute) is not false)
+				return false;
+
+			// Replace through the original caret so the edit naturally ends there.
+			// Do not replay Right keys through unchanged text after inserting.
+			string suffix = snapshot.Text.Substring(edit.Prefix + edit.Before.Length);
+			string before = edit.Before + suffix;
+			string after = edit.After + suffix;
+			if (before.Any(char.IsControl) || before.Length > 160)
+				return false;
+			var tail = snapshot.Caret.Clone();
+			tail.MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Character, -before.Length);
+			if (tail.GetText(513) != before)
+				return false;
+
+			SafeFocus(snapshot.Window, snapshot.ProcessId, snapshot.RuntimeId);
+			if (!stillEnabled() || NativeMethods.AnyInputKeyDown())
+				return false;
+
+			tail.Select();
+			bool applied = false;
+			try
 			{
-				object attributeValue = snapshot.Range.GetAttributeValue(TextPattern.IsReadOnlyAttribute);
-				if (attributeValue is bool && !(bool)attributeValue)
+				SafeFocus(snapshot.Window, snapshot.ProcessId, snapshot.RuntimeId);
+				var current = textPattern.GetSelection();
+				if (current.Length != 1 || !SameRange(current[0], tail) ||
+					current[0].GetText(513) != before || snapshot.Range.GetText(513) != snapshot.Text ||
+					!stillEnabled() || NativeMethods.AnyInputKeyDown())
+					return false;
+				NativeMethods.InsertUnicode(after);
+				applied = true;
+				return true;
+			}
+			finally
+			{
+				if (!applied && NativeMethods.GetForegroundWindow() == snapshot.Window)
 				{
-					TextPatternRange textPatternRange = snapshot.Caret.Clone();
-					textPatternRange.MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Character, -(automaticTextEdit.Before.Length + automaticTextEdit.Suffix));
-					textPatternRange.MoveEndpointByUnit(TextPatternRangeEndpoint.End, TextUnit.Character, -automaticTextEdit.Suffix);
-					if (textPatternRange.GetText(513) != automaticTextEdit.Before)
-					{
-						return false;
-					}
-					string text = snapshot.Text.Substring(snapshot.Text.Length - automaticTextEdit.Suffix);
-					TextPatternRange textPatternRange2 = textPatternRange.Clone();
-					textPatternRange2.MoveEndpointByRange(TextPatternRangeEndpoint.Start, textPatternRange, TextPatternRangeEndpoint.End);
-					textPatternRange2.MoveEndpointByRange(TextPatternRangeEndpoint.End, snapshot.Caret, TextPatternRangeEndpoint.End);
-					if (textPatternRange2.GetText(513) != text || text.Any((char c) =>
-					{
-						bool flag2 = c < ' ';
-						if (!flag2)
-						{
-							bool flag3 = c > '~';
-							if (flag3)
-							{
-								bool flag4;
-								switch (c)
-								{
-								case 'Ё':
-								case 'А':
-								case 'Б':
-								case 'В':
-								case 'Г':
-								case 'Д':
-								case 'Е':
-								case 'Ж':
-								case 'З':
-								case 'И':
-								case 'Й':
-								case 'К':
-								case 'Л':
-								case 'М':
-								case 'Н':
-								case 'О':
-								case 'П':
-								case 'Р':
-								case 'С':
-								case 'Т':
-								case 'У':
-								case 'Ф':
-								case 'Х':
-								case 'Ц':
-								case 'Ч':
-								case 'Ш':
-								case 'Щ':
-								case 'Ъ':
-								case 'Ы':
-								case 'Ь':
-								case 'Э':
-								case 'Ю':
-								case 'Я':
-								case 'а':
-								case 'б':
-								case 'в':
-								case 'г':
-								case 'д':
-								case 'е':
-								case 'ж':
-								case 'з':
-								case 'и':
-								case 'й':
-								case 'к':
-								case 'л':
-								case 'м':
-								case 'н':
-								case 'о':
-								case 'п':
-								case 'р':
-								case 'с':
-								case 'т':
-								case 'у':
-								case 'ф':
-								case 'х':
-								case 'ц':
-								case 'ч':
-								case 'ш':
-								case 'щ':
-								case 'ъ':
-								case 'ы':
-								case 'ь':
-								case 'э':
-								case 'ю':
-								case 'я':
-								case 'ё':
-									flag4 = true;
-									break;
-								default:
-									flag4 = false;
-									break;
-								}
-								flag3 = !flag4;
-							}
-							flag2 = flag3;
-						}
-						return flag2;
-					}))
-					{
-						return false;
-					}
 					SafeFocus(snapshot.Window, snapshot.ProcessId, snapshot.RuntimeId);
-					if (!stillEnabled() || NativeMethods.AnyInputKeyDown())
-					{
-						return false;
-					}
-					textPatternRange.Select();
-					bool flag = false;
-					try
-					{
-						SafeFocus(snapshot.Window, snapshot.ProcessId, snapshot.RuntimeId);
-						TextPatternRange[] selection2 = textPattern.GetSelection();
-						if (selection2.Length != 1 || selection2[0].CompareEndpoints(TextPatternRangeEndpoint.Start, textPatternRange, TextPatternRangeEndpoint.Start) != 0 || selection2[0].CompareEndpoints(TextPatternRangeEndpoint.End, textPatternRange, TextPatternRangeEndpoint.End) != 0 || selection2[0].GetText(513) != automaticTextEdit.Before || snapshot.Range.GetText(513) != snapshot.Text || !stillEnabled() || NativeMethods.AnyInputKeyDown())
-						{
-							return false;
-						}
-						NativeMethods.ReplaceSelectionWithUnicode(automaticTextEdit.After, automaticTextEdit.Suffix);
-						flag = true;
-						return true;
-					}
-					finally
-					{
-						if (!flag && NativeMethods.GetForegroundWindow() == snapshot.Window)
-						{
-							TextPatternRange[] selection3 = textPattern.GetSelection();
-							if (selection3.Length == 1 && selection3[0].CompareEndpoints(TextPatternRangeEndpoint.Start, textPatternRange, TextPatternRangeEndpoint.Start) == 0 && selection3[0].CompareEndpoints(TextPatternRangeEndpoint.End, textPatternRange, TextPatternRangeEndpoint.End) == 0 && selection3[0].GetText(513) == automaticTextEdit.Before)
-							{
-								snapshot.Caret.Select();
-							}
-						}
-					}
+					var current = textPattern.GetSelection();
+					if (current.Length == 1 && SameRange(current[0], tail) && current[0].GetText(513) == before)
+						snapshot.Caret.Select();
 				}
 			}
-			return false;
 		});
 	}
 
-	public Task<SelectionSnapshot> CaptureInsertionAsync()
+	public sealed record DictationTarget(nint Window, int ProcessId, int[] RuntimeId, TextPatternRange Caret, string Before, string After);
+
+	public Task<DictationTarget> CaptureInsertionAsync()
 	{
 		nint window = NativeMethods.GetForegroundWindow();
 		return UiaAsync(() =>
 		{
 			var focus = SafeFocus(window);
-			if (!focus.TryGetCurrentPattern(TextPattern.Pattern, out var pattern))
-				throw new InvalidOperationException("В этом поле доступно копирование голосового текста. Для вставки выберите обычный редактор.");
-			var ranges = ((TextPattern)pattern).GetSelection();
-			if (ranges.Length != 1) throw new InvalidOperationException("Не удалось определить место вставки.");
-			string text = ranges[0].GetText(InputPolicy.MaxCharacters + 1);
-			if (text.Length > InputPolicy.MaxCharacters) throw new InvalidOperationException("Выделение слишком велико для замены.");
 			int processId = focus.Current.ProcessId;
-			return new SelectionSnapshot(window, processId, Process.GetProcessById(processId).ProcessName,
-				focus.GetRuntimeId(), text, false, DateTime.UtcNow, ranges[0].Clone());
+			if (IsBrowserNavigationField(focus, processId))
+				throw new InvalidOperationException("Поставьте курсор в текстовое поле редактора.");
+			var caret = ReadWritableCaret(focus);
+			var (before, after) = ReadCaretContext(caret);
+			return new DictationTarget(window, processId, focus.GetRuntimeId(), caret.Clone(), before, after);
 		});
 	}
+
+	public async Task InsertDictationAsync(DictationTarget target, string text, CancellationToken ct)
+	{
+		InputPolicy.Validate(text);
+		await NativeMethods.WaitForModifiersAsync();
+		await UiaAsync(() =>
+		{
+			ct.ThrowIfCancellationRequested();
+			var focus = SafeFocus(target.Window, target.ProcessId, target.RuntimeId);
+			var caret = ReadWritableCaret(focus);
+			if (!SameCaret(caret, target.Caret) || ReadCaretContext(caret) != (target.Before, target.After))
+				throw new InvalidOperationException("Курсор переместился. Голосовой текст не вставлен.");
+			string insertion = FormatDictation(text, target.Before, target.After);
+			ct.ThrowIfCancellationRequested();
+			if (NativeMethods.GetForegroundWindow() != target.Window || NativeMethods.AnyInputKeyDown())
+				throw new InvalidOperationException("Поле ввода изменилось. Голосовой текст не вставлен.");
+			NativeMethods.InsertUnicode(insertion);
+			return true;
+		});
+	}
+
+	public static string FormatDictation(string text, string before, string after)
+	{
+		string left = before.TrimEnd(' ', '\t');
+		bool startsSentence = left.Length == 0 || ".!?…\r\n".Contains(left[^1]);
+		bool closesSentence = after.Length == 0 || after[0] is '\r' or '\n';
+		text = text.Trim();
+		if (closesSentence)
+			text = SentenceFinisher.Complete(text, TextLanguage.Russian, startsSentence);
+		if (before.Length != 0 && !char.IsWhiteSpace(before[^1]) && !"([{«".Contains(before[^1]))
+			text = " " + text;
+		if (after.Length != 0 && (char.IsLetterOrDigit(after[0]) || after[0] is '«' or '('))
+			text += " ";
+		return text;
+	}
+
+	private static TextPatternRange ReadWritableCaret(AutomationElement focus)
+	{
+		if (!focus.TryGetCurrentPattern(TextPattern.Pattern, out var pattern))
+			throw new InvalidOperationException("Редактор не предоставляет позицию курсора.");
+		var ranges = ((TextPattern)pattern).GetSelection();
+		if (ranges.Length != 1 ||
+			ranges[0].CompareEndpoints(TextPatternRangeEndpoint.Start, ranges[0], TextPatternRangeEndpoint.End) != 0 ||
+			ranges[0].GetAttributeValue(TextPattern.IsReadOnlyAttribute) is not false)
+			throw new InvalidOperationException("Поставьте курсор в доступное поле без выделения.");
+		return ranges[0];
+	}
+
+	private static (string Before, string After) ReadCaretContext(TextPatternRange caret)
+	{
+		var before = caret.Clone();
+		var after = caret.Clone();
+		before.MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Character, -16);
+		after.MoveEndpointByUnit(TextPatternRangeEndpoint.End, TextUnit.Character, 16);
+		return (before.GetText(64), after.GetText(64));
+	}
+
+	private static bool SameCaret(TextPatternRange actual, TextPatternRange expected) =>
+		actual.CompareEndpoints(TextPatternRangeEndpoint.Start, actual, TextPatternRangeEndpoint.End) == 0 &&
+		SameRange(actual, expected);
+
+	private static bool SameRange(TextPatternRange actual, TextPatternRange expected) =>
+		actual.CompareEndpoints(TextPatternRangeEndpoint.Start, expected, TextPatternRangeEndpoint.Start) == 0 &&
+		actual.CompareEndpoints(TextPatternRangeEndpoint.End, expected, TextPatternRangeEndpoint.End) == 0;
 
 	public async Task<SelectionSnapshot> CaptureAsync()
 	{

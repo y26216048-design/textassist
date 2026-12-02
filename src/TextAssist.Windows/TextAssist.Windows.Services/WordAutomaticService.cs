@@ -241,7 +241,7 @@ public sealed class WordAutomaticService : IDisposable
 			{
 				return false;
 			}
-			if (snapshot2.InputCaret != snapshot.InputCaret && (!snapshot.AtParagraphEnd || !snapshot2.AtParagraphEnd || snapshot2.InputCaret < snapshot.InputCaret || snapshot2.InputCaret - snapshot.InputCaret > 64))
+			if (snapshot2.InputCaret != snapshot.InputCaret)
 			{
 				return false;
 			}
@@ -296,7 +296,7 @@ public sealed class WordAutomaticService : IDisposable
 			}
 			dynamic val8 = Keep(_window.Selection);
 			int num2 = val8.Start;
-			if (num2 != (int)val8.End)
+			if (num2 != snapshot.InputCaret || num2 != (int)val8.End || NativeMethods.AnyInputKeyDown())
 			{
 				return false;
 			}
@@ -307,13 +307,18 @@ public sealed class WordAutomaticService : IDisposable
 			val7.StartCustomRecord("TextAssist: автоисправление");
 			try
 			{
-				if (NativeMethods.GetForegroundWindow() != _hwnd)
+				if (NativeMethods.GetForegroundWindow() != _hwnd || (int)val8.Start != num2 || (int)val8.End != num2 || NativeMethods.AnyInputKeyDown())
 				{
 					return false;
 				}
 				val3.Text = replacement.Substring(i, replacement.Length - i - j);
 				int num5 = replacement.Length - snapshot.Text.Length;
-				if (num3 == num2 && NativeMethods.GetForegroundWindow() == _hwnd && (int)val8.Start >= (int)val3.Start && (int)val8.Start < num2 + num5 && (int)val8.Start == (int)val8.End && (int)val9.End == num4 + num5)
+				int observed = val8.Start;
+				int expected = num2 + num5;
+				if (num3 == num2 && observed != expected &&
+					(observed == num2 || observed == snapshot.Start + i) &&
+					NativeMethods.GetForegroundWindow() == _hwnd && !NativeMethods.AnyInputKeyDown() &&
+					observed == (int)val8.End && (int)val9.End == num4 + num5)
 				{
 					val8.SetRange(num2 + num5, num2 + num5);
 				}

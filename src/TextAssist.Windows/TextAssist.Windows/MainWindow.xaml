@@ -131,8 +131,8 @@
             </ComboBox>
             <CheckBox Name="ManualHotkey" Content="Включить дополнительную проверку выделения горячей клавишей" />
             <TextBlock Text="Голосовой ввод" FontSize="20" FontWeight="SemiBold" Margin="0,18,0,5" />
-            <CheckBox Name="VoiceHotkey" Content="Клавиша меню (▤) открывает голосовой ввод" />
-            <TextBlock Text="Повторное нажатие завершает запись. Русская речь распознаётся локально; затем исправляются ошибки и пунктуация. Также доступно Ctrl+Alt+V. Микрофон включается только после запуска голосового ввода." Foreground="{StaticResource Muted}" FontSize="12" />
+            <CheckBox Name="VoiceHotkey" Content="Клавиша меню (▤) включает голосовой ввод" />
+            <TextBlock Text="Повторное нажатие завершает запись и вставляет исправленный текст у курсора. Также доступно Ctrl+Alt+V. Русская речь распознаётся на компьютере." Foreground="{StaticResource Muted}" FontSize="12" />
             <TextBlock Text="Приложения-исключения" FontSize="20" FontWeight="SemiBold" Margin="0,14,0,5" />
             <TextBlock Text="Имена процессов, по одному на строку. Например: Telegram.exe. Регистр не важен." Foreground="{StaticResource Muted}" FontSize="12" Margin="0,0,0,8" />
             <TextBox Name="Exclusions" AcceptsReturn="True" Height="130" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Исключённые приложения" />
@@ -143,7 +143,7 @@
       </TabItem>
     </TabControl>
     <DockPanel Grid.Row="2" Margin="0,16,0,0">
-      <TextBlock Text="TextAssist 0.6.0 · Работает в фоне" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" />
+      <TextBlock Text="TextAssist 0.6.1 · Работает в фоне" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" />
       <Button Content="Свернуть в трей" DockPanel.Dock="Right" HorizontalAlignment="Right" Margin="0" Click="ToTray" />
     </DockPanel>
   </Grid>

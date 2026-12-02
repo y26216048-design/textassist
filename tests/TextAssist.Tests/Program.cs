@@ -157,6 +157,15 @@ await Test("pre-cancelled request does not call spelling", async () =>
     try { await service.CorrectAsync(Request("текст"), stop.Token); throw new Exception("Cancellation was ignored"); }
     catch (OperationCanceledException) { Check(calls == 0, "Spelling called after cancellation"); }
 });
+await Test("dictation spacing and punctuation at the caret", () =>
+{
+    Equal("Привет.", ActiveTextService.FormatDictation("привет", "", ""));
+    Equal(" привет ", ActiveTextService.FormatDictation("привет", "Он сказал", "всем."));
+    Equal("привет", ActiveTextService.FormatDictation("привет", "Скажи ", "."));
+    Equal(" Привет.", ActiveTextService.FormatDictation("привет", "Готово.", ""));
+    Equal("привет", ActiveTextService.FormatDictation("привет", "Скажи «", "»"));
+    return Task.CompletedTask;
+});
 await Test("Menu key is registrable or owned by running TextAssist", async () =>
 {
     var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

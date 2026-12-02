@@ -38,11 +38,15 @@ public partial class App : System.Windows.Application
 	private NotifyIcon? _tray;
 
 	private GlobalHotkeyService? _hotkey;
-	private GlobalHotkeyService? _voiceHotkey;
+	private MenuKeyService? _voiceHotkey;
 	private GlobalHotkeyService? _voiceFallback;
 	private DictationService? _dictation;
-	private VoiceWindow? _voice;
+	private ActiveTextService.DictationTarget? _dictationTarget;
+	private readonly CancellationTokenSource _voiceStop = new();
+	private DispatcherTimer? _dictationLimit;
+	private bool AutomaticPaused => _paused || _openingVoice || _dictationTarget != null;
 	private bool _openingVoice;
+	private string _voiceError = "";
 
 	private readonly HttpClient _http = new HttpClient(new HttpClientHandler
 	{
@@ -173,9 +177,9 @@ public partial class App : System.Windows.Application
 		_activeText = new ActiveTextService(new ClipboardService(), () => _store.Settings);
 		_grammar = new EmbeddedGrammarService();
 		_dictation = new DictationService(Path.Combine(AppContext.BaseDirectory, "engine", "voice", "vosk-model-small-ru-0.22"));
-		_voiceHotkey = new GlobalHotkeyService();
+		_voiceHotkey = new MenuKeyService();
 		_voiceFallback = new GlobalHotkeyService();
-		_voiceHotkey.Pressed += async (_, _) => await HandleVoiceAsync();
+		_voiceHotkey.Pressed += async () => await HandleVoiceAsync();
 		_voiceFallback.Pressed += async (_, _) => await HandleVoiceAsync();
 		ConfigureVoiceHotkeys(_store.Settings.VoiceHotkeyEnabled);
 		_realtime = new RealtimeCorrectionService(_grammar.Fast, _grammar.Background);
@@ -219,7 +223,7 @@ public partial class App : System.Windows.Application
 		}
 		CreateTray();
 		StartInlineBroker();
-		_word = new WordAutomaticService(_activeText, _realtime, () => _store.Settings, () => _paused);
+		_word = new WordAutomaticService(_activeText, _realtime, () => _store.Settings, () => AutomaticPaused);
 		_automaticStatus = _word.Status;
 		_word.StatusChanged += (string status) =>
 		{
@@ -251,7 +255,7 @@ public partial class App : System.Windows.Application
 			}));
 		};
 		_word.Start();
-		_desktop = new DesktopAutomaticService(_activeText, _realtime, () => _store.Settings, () => _paused, (nint window) => _inline?.IsHandlingWindow(window) ?? false);
+		_desktop = new DesktopAutomaticService(_activeText, _realtime, () => _store.Settings, () => AutomaticPaused, (nint window) => _inline?.IsHandlingWindow(window) ?? false);
 		_desktop.StatusChanged += (string status) =>
 		{
 			_automaticStatus = status;
@@ -277,7 +281,7 @@ public partial class App : System.Windows.Application
 			Grammar = new { _grammar.Status, _grammar.LastError },
 			Punctuation = _grammar.PunctuationHealth,
 			Realtime = _realtime.Health
-			, Voice = new { Ready = _dictation.IsReady, Recording = _dictation.IsRecording, Hotkey = _voiceHotkey.Current }
+			, Voice = new { Ready = _dictation.IsReady, Recording = _dictation.IsRecording, Hotkey = _voiceHotkey.Enabled ? "Menu" : "", LastError = _voiceError }
 		});
 		_health.Start();
 		PrepareTsf();
@@ -296,34 +300,80 @@ public partial class App : System.Windows.Application
 
 	private async Task WarmupVoiceAsync()
 	{
-		try { await _dictation.WarmupAsync(); } catch { /* Voice window reports a missing model on demand. */ }
+		try { await _dictation.WarmupAsync(); } catch { /* Dictation reports a missing model on demand. */ }
 	}
 
 	private void ConfigureVoiceHotkeys(bool enabled)
 	{
-		if (!enabled) { _voiceHotkey?.Unregister(); _voiceFallback?.Unregister(); return; }
-		foreach (var entry in new[] { (Service: _voiceHotkey, Key: "Menu"), (Service: _voiceFallback, Key: "Ctrl+Alt+V") })
+		if (!enabled)
 		{
-			if (entry.Service.Current == entry.Key) continue;
-			try { entry.Service.Register(entry.Key); }
-			catch (InvalidOperationException ex) { _startupNotice += " " + ex.Message; }
+			_voiceHotkey?.Dispose();
+			_voiceFallback?.Unregister();
+			return;
 		}
+		try { _voiceHotkey?.Enable(); }
+		catch (InvalidOperationException ex) { _startupNotice += " " + ex.Message; }
+		try { if (_voiceFallback?.Current != "Ctrl+Alt+V") _voiceFallback?.Register("Ctrl+Alt+V"); }
+		catch (InvalidOperationException ex) { _startupNotice += " " + ex.Message; }
 	}
 
 	private async Task HandleVoiceAsync()
 	{
-		if (_openingVoice) return;
-		if (_voice != null) { _voice.Activate(); await _voice.ToggleAsync(); return; }
+		if (_openingVoice || _voiceStop.IsCancellationRequested) return;
 		_openingVoice = true;
+		_voiceError = "";
 		try
 		{
-			SelectionSnapshot? target = null;
-			try { target = await _activeText.CaptureInsertionAsync(); } catch (Exception) { }
-			_voice = new VoiceWindow(_dictation, _grammar, _activeText, target);
-			_voice.Closed += (_, _) => _voice = null;
-			_voice.Show(); _voice.Activate();
+			if (_dictationTarget is { } target)
+			{
+				_dictationLimit?.Stop();
+				string text = await _dictation.StopAsync();
+				if (string.IsNullOrWhiteSpace(text)) return;
+
+				using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_voiceStop.Token);
+				timeout.CancelAfter(TimeSpan.FromSeconds(4));
+				string left = target.Before.TrimEnd(' ', '\t');
+				var request = new CorrectionRequest(text, CorrectionMode.Punctuation, TextLanguage.Russian,
+					Conservative: true, SentenceStart: left.Length == 0 || ".!?…\r\n".Contains(left[^1]));
+				try
+				{
+					text = (await _grammar.Fast.CorrectAsync(request, timeout.Token)).Text;
+					text = (await _grammar.Background.CorrectAsync(request with { Text = text }, timeout.Token)).Text;
+				}
+				catch (OperationCanceledException) when (!_voiceStop.IsCancellationRequested) { }
+
+				await _activeText.InsertDictationAsync(target, text, _voiceStop.Token);
+				return;
+			}
+
+			_dictationTarget = await _activeText.CaptureInsertionAsync();
+			await _dictation.StartAsync(_voiceStop.Token);
+			if (_tray != null) _tray.Text = "TextAssist · идёт запись";
+			if (_dictationLimit == null)
+			{
+				_dictationLimit = new DispatcherTimer { Interval = TimeSpan.FromSeconds(90) };
+				_dictationLimit.Tick += async (_, _) => await HandleVoiceAsync();
+			}
+			_dictationLimit.Start();
 		}
-		finally { _openingVoice = false; }
+		catch (OperationCanceledException) when (_voiceStop.IsCancellationRequested) { }
+		catch (Exception error)
+		{
+			if (!_voiceStop.IsCancellationRequested)
+				_voiceError = error is InvalidOperationException ? error.Message : "Голосовой ввод прерван.";
+		}
+		finally
+		{
+			_openingVoice = false;
+			if (!_dictation.IsRecording)
+			{
+				_dictationTarget = null;
+				_dictationLimit?.Stop();
+				if (_tray != null && !_voiceStop.IsCancellationRequested)
+					_tray.Text = _voiceError.Length != 0 ? "TextAssist · " + _voiceError[..Math.Min(45, _voiceError.Length)] :
+						_paused ? "TextAssist · приостановлен" : "TextAssist · автоисправление";
+			}
+		}
 	}
 
 	private async Task VerifyPackageAsync(string[] args)
@@ -365,13 +415,7 @@ public partial class App : System.Windows.Application
 				RenderPreview(mainWindow, Path.ChangeExtension(report, ".settings.png"), 820, 760);
 				RenderPreview(correctionWindow, Path.ChangeExtension(report, ".correction.png"), 740, 700);
 				using (var voiceService = new DictationService(Path.Combine(AppContext.BaseDirectory, "engine", "voice", "vosk-model-small-ru-0.22")))
-				using (var voiceGrammar = new EmbeddedGrammarService())
-				{
 					await voiceService.WarmupAsync();
-					var voiceWindow = new VoiceWindow(voiceService, voiceGrammar, new ActiveTextService(new ClipboardService(), () => new AssistantSettings()), null, autoStart: false);
-					RenderPreview(voiceWindow, Path.ChangeExtension(report, ".voice.png"), 650, 470);
-					voiceWindow.Close();
-				}
 				InlineHintWindow inlineHintWindow = new InlineHintWindow();
 				inlineHintWindow.SetPreviewText("текущий вариант", "предложение", applied: false);
 				RenderPreview(inlineHintWindow, Path.ChangeExtension(report, ".hint.png"), 390, 66);
@@ -486,7 +530,6 @@ public partial class App : System.Windows.Application
 			}
 		};
 		contextMenuStrip.Items.Add(pause);
-		contextMenuStrip.Items.Add("Голосовой ввод · клавиша меню", null, async (_, _) => await HandleVoiceAsync());
 		contextMenuStrip.Items.Add(new ToolStripSeparator());
 		contextMenuStrip.Items.Add("Выход", null, (object? _, EventArgs _) =>
 		{
@@ -619,7 +662,7 @@ public partial class App : System.Windows.Application
 		{
 			return;
 		}
-		_inline = new InlineBrokerService(_activeText, () => _store.Settings, () => _paused, null, _realtime);
+		_inline = new InlineBrokerService(_activeText, () => _store.Settings, () => AutomaticPaused, null, _realtime);
 		_inline.StatusChanged += (string status) =>
 		{
 			_automaticStatus = status;
@@ -690,7 +733,8 @@ public partial class App : System.Windows.Application
 		_hotkey?.Dispose();
 		_voiceHotkey?.Dispose();
 		_voiceFallback?.Dispose();
-		_voice?.Close();
+		_voiceStop.Cancel();
+		_dictationLimit?.Stop();
 		_dictation?.Dispose();
 		_exitWait?.Unregister(null);
 		_exitRequest?.Dispose();
