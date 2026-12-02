@@ -335,7 +335,7 @@ public sealed class ActiveTextService(ClipboardService clipboard, Func<Assistant
 				throw new InvalidOperationException("Курсор переместился. Голосовой текст не вставлен.");
 			string insertion = FormatDictation(text, target.Before, target.After);
 			ct.ThrowIfCancellationRequested();
-			if (NativeMethods.GetForegroundWindow() != target.Window || NativeMethods.AnyInputKeyDown())
+			if (NativeMethods.GetForegroundWindow() != target.Window)
 				throw new InvalidOperationException("Поле ввода изменилось. Голосовой текст не вставлен.");
 			NativeMethods.InsertUnicode(insertion);
 			return true;

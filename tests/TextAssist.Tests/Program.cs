@@ -157,6 +157,11 @@ await Test("pre-cancelled request does not call spelling", async () =>
     try { await service.CorrectAsync(Request("текст"), stop.Token); throw new Exception("Cancellation was ignored"); }
     catch (OperationCanceledException) { Check(calls == 0, "Spelling called after cancellation"); }
 });
+await Test("Russian greeting from the reported example", async () =>
+{
+    var request = new CorrectionRequest("Привет как дела чем зонимаешся", CorrectionMode.Punctuation, TextLanguage.Russian, true);
+    Equal("Привет, как дела? Чем занимаешься?", (await spelling.CorrectAsync(request, default)).Text);
+});
 await Test("dictation spacing and punctuation at the caret", () =>
 {
     Equal("Привет.", ActiveTextService.FormatDictation("привет", "", ""));

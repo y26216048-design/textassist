@@ -27,7 +27,9 @@ public sealed class LocalCorrectionService : ITextCorrectionService
 		["прийду"] = "приду",
 		["занимаешся"] = "занимаешься",
 		["занимаишся"] = "занимаешься",
-		["занимашся"] = "занимаешься"
+		["занимашся"] = "занимаешься",
+		["зонимаешся"] = "занимаешься",
+		["зонимаешься"] = "занимаешься"
 	};
 
 	private static readonly Dictionary<string, string> English = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -89,6 +91,8 @@ public sealed class LocalCorrectionService : ITextCorrectionService
 				input = Regex.Replace(input, "\\bкак дела +(?=(?:чем|где|не знаю)\\b)", "как дела? ", RegexOptions.IgnoreCase);
 				input = Regex.Replace(input, "\\bчем (ты )?занимаешься +(?=(?:где|как|не знаю)\\b)", "чем $1занимаешься? ", RegexOptions.IgnoreCase);
 				input = Regex.Replace(input, "\\bгде ты +(?=не знаю\\b)", "где ты? ", RegexOptions.IgnoreCase);
+				if (!request.IncompleteWord)
+					input = Regex.Replace(input, "\\bчем( ты)? занимаешься(?=[ \\t]*$)", "чем$1 занимаешься?", RegexOptions.IgnoreCase);
 				input = Regex.Replace(input, "\\bкак дела[ \\t]*$", "как дела?", RegexOptions.IgnoreCase);
 			}
 			input = Regex.Replace(input, "(^|[.!?][ \\t]+)([\\p{L}])", (Match m) => (request.SentenceStart || m.Groups[1].Value.Length != 0) ? (m.Groups[1].Value + m.Groups[2].Value.ToUpperInvariant()) : m.Value);

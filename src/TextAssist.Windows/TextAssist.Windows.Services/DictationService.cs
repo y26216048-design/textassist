@@ -25,6 +25,7 @@ public sealed class DictationService(string modelFolder) : IDisposable
     public bool IsReady => _model?.IsCompletedSuccessfully == true;
     public string LastError { get; private set; } = "";
     public event Action<string, string>? TextChanged;
+    public event Action? PhraseCompleted;
 
     public Task WarmupAsync(CancellationToken ct = default) => GetModelAsync().WaitAsync(ct);
 
@@ -112,6 +113,7 @@ public sealed class DictationService(string modelFolder) : IDisposable
             string partial = complete ? "" : value;
             string current = text + "|" + partial;
             if (current != previous) { previous = current; TextChanged?.Invoke(text.ToString(), partial); }
+            if (complete && value.Length != 0) PhraseCompleted?.Invoke();
             if (text.Length + partial.Length > 7800)
             {
                 _ = Task.Run(() => _microphone?.StopRecording());
