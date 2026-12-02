@@ -23,9 +23,9 @@ public sealed class DictationService(string modelFolder) : IDisposable
     private volatile bool _disposed;
     public bool IsRecording { get; private set; }
     public bool IsReady => _model?.IsCompletedSuccessfully == true;
+    public bool RecognitionStopped => _recognition?.IsCompleted == true;
     public string LastError { get; private set; } = "";
     public event Action<string, string>? TextChanged;
-    public event Action? RecognitionEnded;
 
     public Task WarmupAsync(CancellationToken ct = default) => GetModelAsync().WaitAsync(ct);
 
@@ -62,11 +62,7 @@ public sealed class DictationService(string modelFolder) : IDisposable
             { SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.Wait });
             var microphone = _microphone = new WaveInEvent
             { WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 100, NumberOfBuffers = 3 };
-            _recognition = Task.Run(async () =>
-            {
-                try { return await RecognizeAsync(model, audio.Reader, _lifetime.Token).ConfigureAwait(false); }
-                finally { RecognitionEnded?.Invoke(); }
-            });
+            _recognition = Task.Run(() => RecognizeAsync(model, audio.Reader, _lifetime.Token));
             microphone.DataAvailable += (_, e) =>
             {
                 var bytes = new byte[e.BytesRecorded];
@@ -119,7 +115,7 @@ public sealed class DictationService(string modelFolder) : IDisposable
             if (current != previous) { previous = current; TextChanged?.Invoke(text.ToString(), partial); }
             if (text.Length + partial.Length > 7800)
             {
-                _ = Task.Run(() => _microphone?.StopRecording());
+                LastError = "Достигнут предел одной записи.";
                 break;
             }
         }

@@ -308,16 +308,18 @@ public sealed class ActiveTextService(ClipboardService clipboard, Func<Assistant
 	public sealed record DictationTarget(nint Window, int ProcessId, int[] RuntimeId, TextPatternRange Range,
 		TextPatternRange? LeftAnchor, bool HasSelection, string SelectedText, string Before, string After);
 
-	public Task<DictationTarget> CaptureInsertionAsync(nint window)
+	public Task<DictationTarget> CaptureInsertionAsync(nint window, DictationTarget? continuation = null)
 	{
 		return UiaAsync(() =>
 		{
-			var focus = SafeFocus(window);
+			var focus = SafeFocus(window, continuation?.ProcessId, continuation?.RuntimeId);
 			int processId = focus.Current.ProcessId;
 			if (IsBrowserNavigationField(focus, processId))
 				throw new InvalidOperationException("Поставьте курсор в текстовое поле редактора.");
 			var range = ReadWritableRange(focus);
 			bool hasSelection = range.CompareEndpoints(TextPatternRangeEndpoint.Start, range, TextPatternRangeEndpoint.End) != 0;
+			if (continuation != null && hasSelection)
+				throw DictationMoved();
 			string selectedText = hasSelection ? range.GetText(InputPolicy.MaxCharacters + 1) : "";
 			if (hasSelection && (selectedText.Length == 0 || selectedText.Length > InputPolicy.MaxCharacters))
 				throw new InvalidOperationException("Выделите обычный текст длиной до 8000 символов.");
@@ -341,57 +343,68 @@ public sealed class ActiveTextService(ClipboardService clipboard, Func<Assistant
 			return previous;
 
 		await NativeMethods.WaitForModifiersAsync();
-		return await UiaAsync(() =>
+		using var update = CancellationTokenSource.CreateLinkedTokenSource(ct);
+		var updateToken = update.Token;
+		try
+		{
+			return await UiaAsync(() => ApplyDictationUpdate(target, previous, next, updateToken));
+		}
+		finally { update.Cancel(); }
+	}
+
+	private string ApplyDictationUpdate(DictationTarget target, string previous, string next, CancellationToken ct)
+	{
+		AutomationElement focus;
+		TextPatternRange range;
+		try
 		{
 			ct.ThrowIfCancellationRequested();
-			var focus = SafeFocus(target.Window, target.ProcessId, target.RuntimeId);
-			var range = ReadWritableRange(focus);
-			var caret = range.Clone();
-			var edited = range.Clone();
-			if (previous.Length == 0)
-			{
-				if (!SameRange(range, target.Range) || !ContainsExactly(range, target.SelectedText))
-					throw DictationMoved();
-			}
-			else
-			{
-				if (!SameCaret(range, range) ||
-					edited.MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Character, -previous.Length) != -previous.Length ||
-					!ContainsExactly(edited, previous) || !StartsAtDictationAnchor(focus, edited, target.LeftAnchor))
-					throw DictationMoved();
-			}
-			if (ReadRangeContext(edited) != (target.Before, target.After))
+			focus = SafeFocus(target.Window, target.ProcessId, target.RuntimeId);
+			range = ReadWritableRange(focus);
+		}
+		catch (Exception error) when (error is InvalidOperationException or ElementNotAvailableException)
+		{
+			throw DictationMoved();
+		}
+		var caret = range.Clone();
+		var edited = range.Clone();
+		if (previous.Length == 0)
+		{
+			if (!SameRange(range, target.Range) || !ContainsExactly(range, target.SelectedText))
 				throw DictationMoved();
+		}
+		else
+		{
+			if (range.CompareEndpoints(TextPatternRangeEndpoint.Start, range, TextPatternRangeEndpoint.End) != 0 ||
+				edited.MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Character, -previous.Length) != -previous.Length ||
+				!ContainsExactly(edited, previous) || !StartsAtDictationAnchor(focus, edited, target.LeftAnchor))
+				throw DictationMoved();
+		}
+		if (ReadRangeContext(edited) != (target.Before, target.After))
+			throw DictationMoved();
 
-			int common = 0;
-			while (common < previous.Length && common < next.Length && previous[common] == next[common])
-				common++;
-			if (common > 0 && char.IsHighSurrogate(previous[common - 1]))
-				common--;
+		int common = 0;
+		while (common < previous.Length && common < next.Length && previous[common] == next[common])
+			common++;
+		if (common > 0 && char.IsHighSurrogate(previous[common - 1]))
+			common--;
 
+		bool selectedTail = false;
+		try
+		{
 			if (previous.Length > common)
 			{
 				if (edited.MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Character, common) != common ||
 					!ContainsExactly(edited, previous[common..]))
 					throw DictationMoved();
+				ct.ThrowIfCancellationRequested();
 				if (NativeMethods.GetForegroundWindow() != target.Window)
 					throw DictationMoved();
 				edited.Select();
-				try
-				{
-					range = ReadWritableRange(SafeFocus(target.Window, target.ProcessId, target.RuntimeId));
-					if (!SameRange(range, edited) || !ContainsExactly(range, previous[common..]))
-						throw DictationMoved();
-				}
-				catch
-				{
-					if (NativeMethods.GetForegroundWindow() == target.Window)
-					{
-						var current = ReadWritableRange(SafeFocus(target.Window, target.ProcessId, target.RuntimeId));
-						if (SameRange(current, edited)) caret.Select();
-					}
-					throw;
-				}
+				selectedTail = true;
+				range = ReadWritableRange(SafeFocus(target.Window, target.ProcessId, target.RuntimeId));
+				if (!SameRange(range, edited) || !ContainsExactly(range, previous[common..]))
+					throw DictationMoved();
 			}
 			ct.ThrowIfCancellationRequested();
 			if (NativeMethods.GetForegroundWindow() != target.Window)
@@ -401,7 +414,20 @@ public sealed class ActiveTextService(ClipboardService clipboard, Func<Assistant
 			else
 				NativeMethods.InsertUnicode(next[common..]);
 			return next;
-		});
+		}
+		catch
+		{
+			if (selectedTail && NativeMethods.GetForegroundWindow() == target.Window)
+			{
+				try
+				{
+					var current = ReadWritableRange(SafeFocus(target.Window, target.ProcessId, target.RuntimeId));
+					if (SameRange(current, edited) && ContainsExactly(current, previous[common..])) caret.Select();
+				}
+				catch (Exception error) when (error is InvalidOperationException or ElementNotAvailableException) { }
+			}
+			throw;
+		}
 	}
 
 	private static bool ContainsExactly(TextPatternRange range, string text) => range.GetText(text.Length + 1) == text;
@@ -418,7 +444,10 @@ public sealed class ActiveTextService(ClipboardService clipboard, Func<Assistant
 			range.CompareEndpoints(TextPatternRangeEndpoint.Start, start, TextPatternRangeEndpoint.End) == 0;
 	}
 
-	private static InvalidOperationException DictationMoved() => new("Позиция ввода изменилась во время диктовки.");
+	private static DictationPositionChangedException DictationMoved() => new();
+
+	internal sealed class DictationPositionChangedException()
+		: InvalidOperationException("Позиция ввода изменилась во время диктовки.");
 
 	public static string FormatDictation(string text, string before, string after, string? selectedText = null, bool finished = true)
 	{
