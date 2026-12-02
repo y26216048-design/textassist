@@ -1,0 +1,23 @@
+<Window x:Class="TextAssist.Windows.VoiceWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="TextAssist · Голосовой ввод" Width="650" Height="470" MinWidth="520" MinHeight="420"
+        WindowStartupLocation="CenterScreen">
+  <Grid Margin="26">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <TextBlock Text="Говорите — TextAssist запишет" FontSize="25" FontWeight="SemiBold"/>
+    <StackPanel Grid.Row="1" Margin="0,10,0,16">
+      <TextBlock x:Name="Status" Text="Подготовка голосового ввода…" Foreground="#4168DC"/>
+      <TextBlock Text="Русский язык · звук обрабатывается на компьютере" Foreground="#627087" FontSize="12" Margin="0,6,0,0"/>
+    </StackPanel>
+    <TextBox x:Name="Transcript" Grid.Row="2" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="18" MaxLength="8000" IsReadOnly="True"/>
+    <TextBlock Grid.Row="3" Text="Нажмите клавишу меню ещё раз, чтобы закончить запись. После остановки исправим текст и расставим знаки препинания." Foreground="#627087" FontSize="12" Margin="0,12,0,14"/>
+    <StackPanel Grid.Row="4" Orientation="Horizontal">
+      <Button x:Name="Record" Content="Завершить запись" Style="{StaticResource Primary}" Click="Record_Click"/>
+      <Button x:Name="Insert" Content="Вставить" Click="Insert_Click" IsEnabled="False"/>
+      <Button x:Name="Copy" Content="Копировать" Click="Copy_Click" IsEnabled="False"/>
+    </StackPanel>
+  </Grid>
+</Window>

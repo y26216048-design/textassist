@@ -1,0 +1,13 @@
+**/bin/
+**/obj/
+artifacts/
+runtime/engine/
+.vs/
+*.user
+*.suo
+*.pfx
+*.key
+.env
+settings.json
+*.wav
+*.log

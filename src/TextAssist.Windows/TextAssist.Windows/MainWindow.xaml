@@ -1,0 +1,150 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Window x:Class="TextAssist.Windows.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Style="{StaticResource {x:Type Window}}" Title="TextAssist" Width="820" Height="820" MinWidth="700" MinHeight="640" WindowStartupLocation="CenterScreen" Icon="Assets/app.ico" xmlns:windows="clr-namespace:TextAssist.Windows;assembly=TextAssist">
+  <Grid Margin="28,22">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+    <DockPanel Margin="0,0,0,22">
+      <Border Background="#4168DC" CornerRadius="12" Width="44" Height="44" DockPanel.Dock="Left" Margin="0,0,14,0">
+        <TextBlock Text="Aa" Foreground="#FFFFFFFF" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+      </Border>
+      <StackPanel>
+        <TextBlock Text="TextAssist" FontSize="23" FontWeight="SemiBold" />
+        <TextBlock Name="EngineStatus" Text="Помощник для ваших слов" Foreground="{StaticResource Muted}" FontSize="12" />
+      </StackPanel>
+    </DockPanel>
+    <TabControl Name="Tabs" Grid.Row="1" BorderThickness="0" Background="#00FFFFFF">
+      <TabItem Header="  Автоисправление  ">
+        <StackPanel Margin="0,18,0,0">
+          <Border Style="{StaticResource Card}">
+            <StackPanel>
+              <TextBlock Text="Вы пишете. Помощник исправляет." FontSize="27" FontWeight="SemiBold" />
+              <TextBlock Text="Печатайте в Word как обычно. Помощник исправляет слова и уверенно найденные знаки препинания в фоне, без всплывающих подсказок. Русскую пунктуацию проверяет встроенная модель. Опечатки исправляются и без пробела после короткой паузы." Foreground="{StaticResource Muted}" Margin="0,14,0,12" LineHeight="23" />
+              <CheckBox Name="QuickAuto" Content="Автоматически исправлять при наборе" FontSize="17" FontWeight="SemiBold" Click="ToggleAutomatic" />
+              <Border Background="#EEF2FE" CornerRadius="8" Padding="14" Margin="0,12,0,0">
+                <TextBlock Name="AutomaticStatus" Text="Подготавливаем автоисправление…" Foreground="#4168DC" />
+              </Border>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Card}" Margin="0,16,0,0">
+            <StackPanel>
+              <TextBlock Text="Без выделения и сочетаний клавиш" FontSize="19" FontWeight="SemiBold" />
+              <TextBlock Text="Опечатки, окончания и доступные пунктуационные правила исправляются во время работы. Незавершённые слова помощник пропускает. Точка добавляется при завершении абзаца клавишей Enter." Margin="0,10,0,0" Foreground="{StaticResource Muted}" LineHeight="22" />
+              <TextBlock Text="Отмена — обычная команда «Отменить» в Word. Помощник не применяет отменённое исправление повторно, пока вы не продолжите набор." Margin="0,12,0,0" Foreground="{StaticResource Muted}" LineHeight="22" />
+            </StackPanel>
+          </Border>
+          <TextBlock Text="Другие редакторы: модуль TSF подключается автоматически, но совместимость требует отдельной проверки. В недоступных и парольных полях исправление блокируется." Margin="4,18,4,0" FontSize="12" Foreground="{StaticResource Muted}" />
+        </StackPanel>
+      </TabItem>
+      <TabItem Header="  Проверка текста  " Visibility="Collapsed">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="0,18,0,0">
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Text="Ваш текст. Чуть точнее." FontSize="26" FontWeight="SemiBold" />
+                <TextBlock Text="Дополнительная проверка длинного текста. Вставьте его ниже и получите исправленную версию." Foreground="{StaticResource Muted}" Margin="0,10,0,0" LineHeight="22" />
+                <Border Background="#EEF2FE" CornerRadius="8" Padding="12" Margin="0,14,0,0">
+                  <TextBlock Name="ShortcutHint" FontWeight="SemiBold" Foreground="#4168DC" />
+                </Border>
+              </StackPanel>
+            </Border>
+            <DockPanel Margin="0,18,0,8">
+              <TextBlock Text="Исходный текст" FontSize="17" FontWeight="SemiBold" />
+              <Button Content="Вставить" Padding="12,4" Margin="0" HorizontalAlignment="Right" DockPanel.Dock="Right" Click="PasteInput" />
+            </DockPanel>
+            <TextBox Name="Sample" AcceptsReturn="True" TextWrapping="Wrap" Height="112" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Текст для проверки" TextChanged="InputChanged" />
+            <DockPanel Margin="0,10,0,12">
+              <Button Name="ManualCheck" Content="Исправить текст" Style="{StaticResource Primary}" HorizontalAlignment="Left" Click="TryCorrection" />
+              <TextBlock Name="ManualStatus" Foreground="{StaticResource Muted}" VerticalAlignment="Center" />
+            </DockPanel>
+            <DockPanel Margin="0,4,0,8">
+              <TextBlock Text="Результат" FontSize="17" FontWeight="SemiBold" />
+              <Button Name="CopyButton" Content="Копировать" IsEnabled="False" Padding="12,4" Margin="0" HorizontalAlignment="Right" DockPanel.Dock="Right" Click="CopyOutput" />
+            </DockPanel>
+            <TextBox Name="Output" AcceptsReturn="True" TextWrapping="Wrap" Height="112" VerticalScrollBarVisibility="Auto" FontSize="16" AutomationProperties.Name="Результат проверки" />
+            <TextBlock Name="Info" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,12,0,0" />
+            <TextBlock Text="Парольные и неопределённые поля блокируются. Совместимость зависит от доступности UI Automation в конкретном редакторе." Foreground="{StaticResource Muted}" FontSize="12" Margin="0,10,0,0" />
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="  Настройки  ">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="0,14,14,0">
+            <TextBlock Text="Как проверять" FontSize="20" FontWeight="SemiBold" />
+            <TextBlock Text="Режим" Style="{StaticResource Label}" />
+            <ComboBox Name="Mode" AutomationProperties.Name="Режим">
+              <ComboBoxItem Content="Только ошибки" />
+              <ComboBoxItem Content="Ошибки + пунктуация" />
+              <ComboBoxItem Content="Улучшить текст" />
+            </ComboBox>
+            <TextBlock Text="Язык" Style="{StaticResource Label}" />
+            <ComboBox Name="LanguageChoice" AutomationProperties.Name="Язык">
+              <ComboBoxItem Content="Определять автоматически" />
+              <ComboBoxItem Content="Русский" />
+              <ComboBoxItem Content="English" />
+            </ComboBox>
+            <TextBlock Text="Движок" Style="{StaticResource Label}" />
+            <ComboBox Name="Provider" AutomationProperties.Name="Движок" SelectionChanged="ProviderChanged">
+              <ComboBoxItem Content="Встроенная проверка · без настройки и интернета" />
+              <ComboBoxItem Content="Собственный сервер LanguageTool" />
+              <ComboBoxItem Content="ИИ · расширенные настройки" />
+            </ComboBox>
+            <TextBlock Name="ProviderInfo" Foreground="{StaticResource Muted}" />
+            <StackPanel Name="LtPanel">
+              <TextBlock Text="LanguageTool: полный адрес /v2/check" Style="{StaticResource Label}" />
+              <TextBox Name="LtEndpoint" AutomationProperties.Name="Адрес LanguageTool" />
+              <TextBlock Margin="0,8,0,10">
+                <Hyperlink NavigateUri="https://languagetool.org" RequestNavigate="Navigate">LanguageTool</Hyperlink>
+                <Run Text=" · проверка орфографии и грамматики" />
+              </TextBlock>
+            </StackPanel>
+            <StackPanel Name="AiPanel">
+              <TextBlock Text="Полный адрес /chat/completions" Style="{StaticResource Label}" />
+              <TextBox Name="AiEndpoint" AutomationProperties.Name="Адрес ИИ" />
+              <TextBlock Text="Модель" Style="{StaticResource Label}" />
+              <TextBox Name="Model" AutomationProperties.Name="Модель ИИ" />
+              <TextBlock Text="API-ключ · хранится через Windows DPAPI" Style="{StaticResource Label}" />
+              <PasswordBox Name="ApiKey" Padding="12" BorderBrush="#DCE2ED" BorderThickness="1" AutomationProperties.Name="API-ключ" />
+            </StackPanel>
+            <CheckBox Name="Network" Content="Разрешаю отправку выделенного текста выбранному сервису" />
+            <TextBlock Text="Сервис получает только текст по вашему запросу. Даже локальный HTTP-сервер требует этого переключателя. История текстов и сетевые ответы на диск не сохраняются." Foreground="{StaticResource Muted}" FontSize="12" />
+            <TextBlock Text="Исправление во время набора" FontSize="20" FontWeight="SemiBold" Margin="0,22,0,5" />
+            <CheckBox Name="InlineEnabled" Content="Включить исправление во время набора" />
+            <CheckBox Name="InlineAutomatic" Content="Автоматически исправлять после завершения слова" />
+            <CheckBox Name="WordAuto" Content="Использовать прямое подключение к Microsoft Word" />
+            <TextBlock Text="Проверки при наборе выполняются на компьютере. Для отмены используйте штатную команду «Отменить» редактора; помощник делает паузу 3 секунды. В автоматическом режиме подсказки скрыты. Если автоматическое применение отключено, доступен просмотр предложений." Foreground="{StaticResource Muted}" FontSize="12" />
+            <WrapPanel Margin="0,12,0,8">
+              <Button Content="Установить модуль TSF" Click="InstallTsf" />
+              <Button Content="Активировать профиль" Click="ActivateTsf" />
+              <Button Content="Удалить модуль" Margin="0,8,0,0" Click="UninstallTsf" />
+            </WrapPanel>
+            <TextBlock Name="TsfStatus" Foreground="{StaticResource Muted}" FontSize="12" Text="Сначала включите режим и сохраните настройки. Затем установите модуль и активируйте профиль для текущего русского или английского языка. Профиль также доступен в переключателе языков Windows." />
+            <TextBlock Text="Windows" FontSize="20" FontWeight="SemiBold" Margin="0,22,0,5" />
+            <CheckBox Name="Autostart" Content="Запускать вместе с Windows" />
+            <TextBlock Text="Глобальная горячая клавиша" Style="{StaticResource Label}" />
+            <ComboBox Name="Hotkey" AutomationProperties.Name="Горячая клавиша">
+              <ComboBoxItem Content="Alt+Space" />
+              <ComboBoxItem Content="Ctrl+Alt+Space" />
+              <ComboBoxItem Content="Ctrl+Shift+F9" />
+            </ComboBox>
+            <CheckBox Name="ManualHotkey" Content="Включить дополнительную проверку выделения горячей клавишей" />
+            <TextBlock Text="Голосовой ввод" FontSize="20" FontWeight="SemiBold" Margin="0,18,0,5" />
+            <CheckBox Name="VoiceHotkey" Content="Клавиша меню (▤) открывает голосовой ввод" />
+            <TextBlock Text="Повторное нажатие завершает запись. Русская речь распознаётся локально; затем исправляются ошибки и пунктуация. Также доступно Ctrl+Alt+V. Микрофон включается только после запуска голосового ввода." Foreground="{StaticResource Muted}" FontSize="12" />
+            <TextBlock Text="Приложения-исключения" FontSize="20" FontWeight="SemiBold" Margin="0,14,0,5" />
+            <TextBlock Text="Имена процессов, по одному на строку. Например: Telegram.exe. Регистр не важен." Foreground="{StaticResource Muted}" FontSize="12" Margin="0,0,0,8" />
+            <TextBox Name="Exclusions" AcceptsReturn="True" Height="130" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Исключённые приложения" />
+            <Button Content="Сохранить настройки" Style="{StaticResource Primary}" HorizontalAlignment="Left" Margin="0,18,0,12" Click="Save" />
+            <TextBlock Name="SaveStatus" Margin="0,0,0,12" />
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+    </TabControl>
+    <DockPanel Grid.Row="2" Margin="0,16,0,0">
+      <TextBlock Text="TextAssist 0.6.0 · Работает в фоне" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" />
+      <Button Content="Свернуть в трей" DockPanel.Dock="Right" HorizontalAlignment="Right" Margin="0" Click="ToTray" />
+    </DockPanel>
+  </Grid>
+</Window>

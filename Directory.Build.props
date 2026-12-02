@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <Nullable>annotations</Nullable>
+    <LangVersion>14.0</LangVersion>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+</Project>
