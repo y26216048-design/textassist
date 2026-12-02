@@ -171,6 +171,13 @@ await Test("dictation spacing and punctuation at the caret", () =>
     Equal("привет", ActiveTextService.FormatDictation("привет", "Скажи «", "»"));
     return Task.CompletedTask;
 });
+await Test("dictation replacement respects selection boundaries", () =>
+{
+    Equal("Добрый день.", ActiveTextService.FormatDictation("добрый день", "Начало. ", " Конец.", "Черновик."));
+    Equal(" мир ", ActiveTextService.FormatDictation("мир", "Скажи", "сейчас.", " это "));
+    Equal("мир", ActiveTextService.FormatDictation("мир", "Скажи префикс", "суффикс.", "черновик"));
+    return Task.CompletedTask;
+});
 await Test("Menu key is registrable or owned by running TextAssist", async () =>
 {
     var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

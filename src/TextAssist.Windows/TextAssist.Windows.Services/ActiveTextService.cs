@@ -305,20 +305,24 @@ public sealed class ActiveTextService(ClipboardService clipboard, Func<Assistant
 		});
 	}
 
-	public sealed record DictationTarget(nint Window, int ProcessId, int[] RuntimeId, TextPatternRange Caret, string Before, string After);
+	public sealed record DictationTarget(nint Window, int ProcessId, int[] RuntimeId, TextPatternRange Range,
+		bool HasSelection, string SelectedText, string Before, string After);
 
-	public Task<DictationTarget> CaptureInsertionAsync()
+	public Task<DictationTarget> CaptureInsertionAsync(nint window)
 	{
-		nint window = NativeMethods.GetForegroundWindow();
 		return UiaAsync(() =>
 		{
 			var focus = SafeFocus(window);
 			int processId = focus.Current.ProcessId;
 			if (IsBrowserNavigationField(focus, processId))
 				throw new InvalidOperationException("Поставьте курсор в текстовое поле редактора.");
-			var caret = ReadWritableCaret(focus);
-			var (before, after) = ReadCaretContext(caret);
-			return new DictationTarget(window, processId, focus.GetRuntimeId(), caret.Clone(), before, after);
+			var range = ReadWritableRange(focus);
+			bool hasSelection = range.CompareEndpoints(TextPatternRangeEndpoint.Start, range, TextPatternRangeEndpoint.End) != 0;
+			string selectedText = hasSelection ? range.GetText(InputPolicy.MaxCharacters + 1) : "";
+			if (hasSelection && (selectedText.Length == 0 || selectedText.Length > InputPolicy.MaxCharacters))
+				throw new InvalidOperationException("Выделите обычный текст длиной до 8000 символов.");
+			var (before, after) = ReadRangeContext(range);
+			return new DictationTarget(window, processId, focus.GetRuntimeId(), range.Clone(), hasSelection, selectedText, before, after);
 		});
 	}
 
@@ -330,10 +334,12 @@ public sealed class ActiveTextService(ClipboardService clipboard, Func<Assistant
 		{
 			ct.ThrowIfCancellationRequested();
 			var focus = SafeFocus(target.Window, target.ProcessId, target.RuntimeId);
-			var caret = ReadWritableCaret(focus);
-			if (!SameCaret(caret, target.Caret) || ReadCaretContext(caret) != (target.Before, target.After))
-				throw new InvalidOperationException("Курсор переместился. Голосовой текст не вставлен.");
-			string insertion = FormatDictation(text, target.Before, target.After);
+			var range = ReadWritableRange(focus);
+			if (!SameRange(range, target.Range) || ReadRangeContext(range) != (target.Before, target.After) ||
+				range.GetText(InputPolicy.MaxCharacters + 1) != target.SelectedText)
+				throw new InvalidOperationException("Позиция ввода изменилась во время диктовки.");
+			string insertion = FormatDictation(text, target.Before, target.After,
+				target.HasSelection ? target.SelectedText : null);
 			ct.ThrowIfCancellationRequested();
 			if (NativeMethods.GetForegroundWindow() != target.Window)
 				throw new InvalidOperationException("Поле ввода изменилось. Голосовой текст не вставлен.");
@@ -342,14 +348,22 @@ public sealed class ActiveTextService(ClipboardService clipboard, Func<Assistant
 		});
 	}
 
-	public static string FormatDictation(string text, string before, string after)
+	public static string FormatDictation(string text, string before, string after, string? selectedText = null)
 	{
 		string left = before.TrimEnd(' ', '\t');
 		bool startsSentence = left.Length == 0 || ".!?…\r\n".Contains(left[^1]);
-		bool closesSentence = after.Length == 0 || after[0] is '\r' or '\n';
+		string selection = selectedText?.TrimEnd() ?? "";
+		bool closesSentence = after.Length == 0 || after[0] is '\r' or '\n' ||
+			(selection.Length > 0 && ".!?…".Contains(selection[^1]));
 		text = text.Trim();
 		if (closesSentence)
 			text = SentenceFinisher.Complete(text, TextLanguage.Russian, startsSentence);
+		if (selectedText != null)
+		{
+			int leadingSpaces = selectedText.Length - selectedText.TrimStart(' ').Length;
+			int trailingSpaces = selection.Length == 0 ? 0 : selectedText.Length - selectedText.TrimEnd(' ').Length;
+			return new string(' ', leadingSpaces) + text + new string(' ', trailingSpaces);
+		}
 		if (before.Length != 0 && !char.IsWhiteSpace(before[^1]) && !"([{«".Contains(before[^1]))
 			text = " " + text;
 		if (after.Length != 0 && (char.IsLetterOrDigit(after[0]) || after[0] is '«' or '('))
@@ -357,22 +371,22 @@ public sealed class ActiveTextService(ClipboardService clipboard, Func<Assistant
 		return text;
 	}
 
-	private static TextPatternRange ReadWritableCaret(AutomationElement focus)
+	private static TextPatternRange ReadWritableRange(AutomationElement focus)
 	{
 		if (!focus.TryGetCurrentPattern(TextPattern.Pattern, out var pattern))
-			throw new InvalidOperationException("Редактор не предоставляет позицию курсора.");
+			throw new InvalidOperationException("Редактор не предоставляет курсор или выделение.");
 		var ranges = ((TextPattern)pattern).GetSelection();
-		if (ranges.Length != 1 ||
-			ranges[0].CompareEndpoints(TextPatternRangeEndpoint.Start, ranges[0], TextPatternRangeEndpoint.End) != 0 ||
-			ranges[0].GetAttributeValue(TextPattern.IsReadOnlyAttribute) is not false)
-			throw new InvalidOperationException("Поставьте курсор в доступное поле без выделения.");
+		if (ranges.Length != 1 || ranges[0].GetAttributeValue(TextPattern.IsReadOnlyAttribute) is not false)
+			throw new InvalidOperationException("Поставьте курсор в редактируемое поле или выделите один фрагмент.");
 		return ranges[0];
 	}
 
-	private static (string Before, string After) ReadCaretContext(TextPatternRange caret)
+	private static (string Before, string After) ReadRangeContext(TextPatternRange range)
 	{
-		var before = caret.Clone();
-		var after = caret.Clone();
+		var before = range.Clone();
+		var after = range.Clone();
+		before.MoveEndpointByRange(TextPatternRangeEndpoint.End, range, TextPatternRangeEndpoint.Start);
+		after.MoveEndpointByRange(TextPatternRangeEndpoint.Start, range, TextPatternRangeEndpoint.End);
 		before.MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Character, -16);
 		after.MoveEndpointByUnit(TextPatternRangeEndpoint.End, TextUnit.Character, 16);
 		return (before.GetText(64), after.GetText(64));
